@@ -26,7 +26,7 @@ export function rememberOrdinal(hints,uid,ordinal,nowMs){
 // Story and hero routes use the same store-scoped hints as strategy. The
 // callback still runs its existing exact membership and action validations.
 // A hint only chooses which two current docs may be read together.
-export async function runRoutedExisting(store,uid,now,{playerPath,villagePath,validPlayer},work){
+export async function runRoutedExisting(store,uid,now,{playerPath,villagePath,validPlayer,readOnly=false},work){
  const hints=routeHints(store),hint=hintedOrdinal(hints,uid,now);
  let confirmedOrdinal=null;
  const out=await store.run(async tx=>{
@@ -40,7 +40,7 @@ export async function runRoutedExisting(store,uid,now,{playerPath,villagePath,va
    const result=await work(tx,path,p,v);
    confirmedOrdinal=p.ordinal;
    return result;
- });
+ },{readOnly});
  rememberOrdinal(hints,uid,confirmedOrdinal,now);
  return out;
 }

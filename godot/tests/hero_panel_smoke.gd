@@ -11,6 +11,7 @@ class FakeSession extends Node:
 	var last_req:Dictionary={}
 	var fail_once:=false
 	var open_calls:=0
+	var wallet:Dictionary={}
 	func hero_request(req:Dictionary)->Dictionary:
 		await get_tree().process_frame
 		var receipt:Variant=null
@@ -25,11 +26,24 @@ class FakeSession extends Node:
 				"recruit":assert(home>=2 and chapter);level=1
 				"start_training":training={"startedAtMs":now,"readyAtMs":now+PANEL.DURATIONS[level],"targetLevel":level+1}
 				"finish_training":assert(now>=training.readyAtMs);level=training.targetLevel;training=null
-			progress+=1
+				"claim_shard_reward":
+					assert(req.expectedShardRevision==wallet.revision and req.reward=="fixture-milestone" and not req.has("amount"))
+					wallet.revision+=1
+					wallet.balance+=3
+					wallet.availableRewards=[]
+				"upgrade_with_shards":
+					assert(req.expectedShardRevision==wallet.revision and wallet.balance>=2 and not req.has("price"))
+					wallet.revision+=1
+					wallet.balance-=2
+					wallet.upgradeCount+=1
+					level+=1
+			if req.action!="claim_shard_reward":progress+=1
 			receipt={"requestId":req.requestId,"action":req.action,"replayed":false}
 		var active:Variant=null
 		if training!=null:active={ "startedAtMs":training.startedAtMs,"readyAtMs":training.readyAtMs,"targetLevel":training.targetLevel,"ready":now>=training.readyAtMs,"remainingMs":maxi(0,training.readyAtMs-now)}
-		return {"ok":true,"hero":{"schemaVersion":1,"hero":"road-companion","revision":progress,"serverTimeMs":now,"homeTier":home,"minimumHome":2,"chapterComplete":chapter,"recruitAvailable":level==0 and home>=2 and chapter,"level":level,"maxLevel":3,"lockedCompanions":2,"training":active,"trainingDurationMs":PANEL.DURATIONS.get(level,0) if training==null else 0,"receipt":receipt}}
+		var state:={"schemaVersion":1,"hero":"road-companion","revision":progress,"serverTimeMs":now,"homeTier":home,"minimumHome":2,"chapterComplete":chapter,"recruitAvailable":level==0 and home>=2 and chapter,"level":level,"maxLevel":3,"lockedCompanions":2,"training":active,"trainingDurationMs":PANEL.DURATIONS.get(level,0) if training==null else 0,"receipt":receipt}
+		if not wallet.is_empty():state.shards=wallet.duplicate(true)
+		return {"ok":true,"hero":state}
 func _initialize()->void:call_deferred("_run")
 func _settle()->void:
 	for i in 4:await process_frame
@@ -54,14 +68,23 @@ func _run()->void:
 	assert(_button(panel,"استقبال الرفيق مجانًا").disabled)
 	fake.home=2
 	fake.chapter=true
+	var first_stage:Control=panel.hero_stage_holder
+	var first_card:Control=panel.roster.get_child(0)
 	_button(panel,"تحديث الحالة").pressed.emit()
+	assert(panel.requesting and panel.snapshot.level==0)
+	assert(panel.hero_stage_holder==first_stage and panel.roster.get_child(0)==first_card)
 	await _settle()
+	assert(panel.hero_stage_holder==first_stage and panel.roster.get_child(0)==first_card)
 	assert(not _button(panel,"استقبال الرفيق مجانًا").disabled)
 	fake.fail_once=true
 	_button(panel,"استقبال الرفيق مجانًا").pressed.emit()
+	assert(panel.requesting and panel.snapshot.level==0 and not panel.pending.is_empty())
 	await _settle()
 	assert(panel.snapshot.level==0)
 	var id:String=panel.pending.requestId
+	_button(panel,"تحديث الحالة").pressed.emit()
+	await _settle()
+	assert(panel.pending.requestId==id and panel.snapshot.level==0)
 	_button(panel,"إعادة المحاولة").pressed.emit()
 	await _settle()
 	assert(fake.last_req.requestId==id and panel.snapshot.level==1)
@@ -111,5 +134,30 @@ func _run()->void:
 	assert(not PANEL.valid_snapshot(corrupt))
 	panel.clear_session()
 	assert(not panel.visible and panel.snapshot.is_empty() and panel.session==null)
+	# An explicitly provisioned fixture enables the same native controls.
+	# The original live-compatible response above never exposed them.
+	fake.level=1
+	fake.progress=1
+	fake.wallet={"balance":0,"revision":0,"upgradeCount":0,"upgradeCost":2,"availableRewards":[{"key":"fixture-milestone","amount":3}]}
+	panel.open_for(fake,"ar")
+	await _settle()
+	panel._show_detail("gear")
+	var claim:=_button(panel,"تحصيل 3 شظية")
+	assert(claim!=null and not claim.disabled and _button(panel,"ترقية • 2 شظية").disabled)
+	claim.pressed.emit()
+	assert(panel.snapshot.shards.balance==0)
+	await _settle()
+	assert(panel.snapshot.shards.balance==3 and panel.snapshot.level==1)
+	panel.open_for(fake,"en")
+	await _settle()
+	panel._show_detail("gear")
+	var upgrade:=_button(panel,"Upgrade • 2 shards")
+	assert(upgrade!=null and not upgrade.disabled)
+	upgrade.pressed.emit()
+	assert(panel.snapshot.shards.balance==3 and panel.snapshot.level==1)
+	await _settle()
+	assert(panel.snapshot.shards.balance==1 and panel.snapshot.level==2)
+	assert(not fake.last_req.has("price"))
+	panel.clear_session()
 	print("PASS HeroReadinessPanel AR/EN, locked requirements, retry IDs, server-only training and stale-session disposal")
 	quit(0)

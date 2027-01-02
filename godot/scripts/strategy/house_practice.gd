@@ -30,6 +30,7 @@ var progress:=0.0
 var current_speed:=RUN_SPEED
 var total_distance:=0.0
 var strike_seconds:=0.0
+var volley_started:=false
 var fire_review_seconds:=0.0
 var return_delays:Array[float]=[]
 var return_turn_seconds:=0.0
@@ -189,6 +190,7 @@ func begin(index:int)->void:
 	tracks.clear()
 	return_delays.clear()
 	strike_seconds=0.0
+	volley_started=false
 	fire_review_seconds=0.0
 	march_spacing=float(plan.get("spacing",SPACING))
 	outbound_approach_length=INF
@@ -361,12 +363,7 @@ func _point_at(track:Dictionary,d:float)->Vector3:
 func _sample(track:Dictionary,d:float)->Dictionary:
 	var point:=_point_at(track,d)
 	var across:=_point_at(track,d+.34)-_point_at(track,d-.22)
-	var ahead:=_point_at(track,d+.70)-point
-	var back:=point-_point_at(track,d-.45)
-	var turn:=false
-	if ahead.length_squared()>.001 and back.length_squared()>.001:
-		turn=ahead.normalized().dot(back.normalized())<.91
-	return {"point":point,"heading":atan2(across.x,across.z),"turn":turn,"finished":d>=float(track.length)-.005}
+	return {"point":point,"heading":atan2(across.x,across.z),"finished":d>=float(track.length)-.005}
 
 func _process(delta:float)->void:
 	if not active:return
@@ -427,7 +424,7 @@ func _tick(delta:float)->void:
 		if _blocked(progress+speed*delta):
 			blocked_seconds+=delta
 			for h in actors:
-				if h.visible:h.set_motion("idle",0.0)
+				if h.visible and h.active_motion=="run":h.set_motion("idle",0.0)
 			if blocked_seconds>7.0:_abort(_t("الممر مزدحم؛ أعد التدريب بعد خلو الطريق.","Lane is occupied; restart when clear."))
 			return
 		blocked_seconds=0.0
@@ -443,8 +440,21 @@ func _tick(delta:float)->void:
 				actor.hide()
 				continue
 			actor.show()
-			actor.rotation.y=lerp_angle(actor.rotation.y,float(plan.headings[i]) if m.finished else float(m.heading),1.0-exp(-delta*16.0))
-			actor.set_motion("idle" if m.finished else "run",0.0 if m.finished else speed)
+			var heading:float=m.heading
+			if not returning:
+				var remaining:=maxf(0.0,float(tracks[i].length)-d)
+				heading=lerp_angle(heading,float(plan.headings[i]),1.0-smoothstep(.08,.90,remaining))
+			actor.rotation.y=lerp_angle(actor.rotation.y,heading,1.0-exp(-delta*16.0))
+			if not returning and m.finished:
+				if actor.active_motion not in ["equip","strike"]:
+					if not volley_started:
+						volley_started=true
+						_reveal_simulated_castle()
+						damage_fx.start_strike()
+					actor.set_archery_target(plan.roofs[i])
+					actor.set_motion("equip",1.0)
+			else:
+				actor.set_motion("run",speed)
 		if progress>=total_distance-.001:
 			if returning:
 				# The party has crossed the arch into the exterior courtyard.
@@ -453,29 +463,20 @@ func _tick(delta:float)->void:
 				return
 			phase="strike"
 			strike_seconds=0.0
-			# The player's boost selection carries to the return. It is
-			# never applied to attacks or to any real/server resource.
-			_reveal_simulated_castle()
-			damage_fx.start_strike()
-			for i in actors.size():
-				var hero:=actors[i]
-				hero.rotation.y=float(plan.headings[i])
-				hero.set_archery_target(plan.roofs[i])
-				hero.set_motion("equip",1.0)
 			_update_ui(true)
 	elif phase=="strike":
-		# Draw from the back before the local visual attack starts.
-		if actors.any(func(a):return a.active_motion=="equip"):
-			_update_camera(false)
-			_update_ui()
-			return
 		strike_seconds+=delta
 		var impacts:=0
-		for hero in actors:impacts+=hero.archery.impact_count
+		for i in actors.size():
+			var hero:=actors[i]
+			var heading:float=plan.headings[i]
+			var turn:=angle_difference(hero.rotation.y,heading)
+			hero.rotation.y=heading if absf(turn)<.002 else lerp_angle(hero.rotation.y,heading,1.0-exp(-delta*16.0))
+			impacts+=hero.archery.impact_count
 		damage_fx.set_strike_progress(float(impacts)/12.0)
 		# Never stow or idle while the target is still standing. The last
 		# visual roof impact triggers the prepared collapse on this frame.
-		if impacts>=12:
+		if impacts>=12 and actors.all(func(a):return a.archery.impact_count>0):
 			if not damage_fx.destroy():
 				_abort(_t("تعذر عرض الدمار التجريبي.","Unable to display the local destruction effect."))
 				return

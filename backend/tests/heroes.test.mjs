@@ -72,3 +72,37 @@ test('server clock rollback never shortens training or allows early completion',
  const r=await open(s,'owner',START-1000);assert.equal(r.serverTimeMs,START+1000);assert.equal(r.training.remainingMs,READINESS_TRAINING_MS[1]);
  await assert.rejects(act(s,'finish_training',2,START),{message:'HERO_TRAINING_NOT_READY'});
 });
+
+test('isolated shard economy uses the authenticated roster and a bounded atomic ledger',async()=>{
+ const s=store();await prepare(s);await act(s,'recruit',0);
+ const before=structuredClone(own(s));
+ const shardPolicy={
+  id:'isolated-test-v1',
+  rewards:{'fixture-milestone':{amount:3,eligible:({hero})=>hero.level>=1}},
+  upgrades:{2:2,3:2}
+ };
+ const send=(req,policy=shardPolicy,uid='owner')=>heroAction(s,uid,req,{...clock(),shardPolicy:policy});
+ const command=(action,expectedRevision,expectedShardRevision,requestId,extra={})=>({action,hero:'road-companion',expectedRevision,expectedShardRevision,requestId,...extra});
+ const claim=command('claim_shard_reward',1,0,'fixture_reward_0001',{reward:'fixture-milestone'});
+ const upgrade=command('upgrade_with_shards',1,1,'fixture_upgrade_001');
+ assert.equal((await open(s)).shards,undefined);
+ await assert.rejects(send(claim,null),{message:'HERO_REQUEST_INVALID'});
+ await assert.rejects(send({...claim,amount:500}),{message:'HERO_REQUEST_INVALID'});
+ await assert.rejects(send(upgrade),{message:'HERO_SHARD_STATE_CHANGED'});
+ assert.equal((await send(claim)).shards.balance,3);
+ assert((await send(claim)).receipt.replayed);
+ await assert.rejects(send({...claim,requestId:'other_fixture_claim',expectedShardRevision:1}),{message:'HERO_SHARD_REWARD_UNAVAILABLE'});
+ const races=await Promise.allSettled([send(upgrade),send({...upgrade,requestId:'other_shard_upgrade'})]);
+ assert.equal(races.filter(x=>x.status==='fulfilled').length,1);
+ const settled=await send(upgrade);
+ assert.equal(settled.level,2);
+ assert.equal(settled.shards.balance,1);
+ assert(settled.receipt.replayed);
+ await assert.rejects(send(command('upgrade_with_shards',2,2,'fixture_price_check')),{message:'HERO_SHARD_UPGRADE_UNAVAILABLE'});
+ await enter(s,'other');assert.equal((await send({action:'open'},shardPolicy,'other')).shards.balance,0);
+ const actual=structuredClone(own(s));
+ delete actual.heroShardsV1;actual.heroV1=before.heroV1;
+ assert.deepEqual(actual,before);
+ own(s).heroShardsV1.entries[0].amount=9;
+ await assert.rejects(send({action:'open'}),{message:'HERO_SHARD_LEDGER_INVALID'});
+});

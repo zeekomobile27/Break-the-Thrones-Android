@@ -9,7 +9,7 @@ const FIRE=preload("res://scripts/strategy/hero_trial_flame_blade.gd")
 const ARCHERY=preload("res://scripts/strategy/hero_trial_archery.gd")
 const LIGHTNING=preload("res://scripts/strategy/cosmetic_lightning.gd")
 const SPORTS={"walk":1.25,"run":2.40,"duck":.72}
-const CLIP_LENGTH={"idle":3.0416667,"walk":.94,"run":.64,"duck":1.24,"strike":2.25,"equip":.66,"stow":.66}
+const CLIP_LENGTH={"idle":3.0416667,"walk":.94,"run":.64,"duck":1.24,"strike":2.25,"equip":.55,"stow":.66}
 # AnimationLibrary contains only immutable baked relative track paths and
 # keyframes. Every actor keeps its own AnimationPlayer/time/pose. Reuse
 # clips for the same exact imported hero across repeated local rehearsals.
@@ -40,7 +40,7 @@ var bow_mode:=false
 var archery:Node3D
 var archery_target:=Vector3.INF
 var roof_fire_archery:=false
-var bow_side:="R"
+var bow_side:="L"
 var sword_side:="R"
 var sword_axis_local:=Vector3.UP
 var _blade_reach:=1.0
@@ -99,7 +99,6 @@ func configure(which:int,practice_only:bool=false,yard_only:bool=false,use_arche
 		feet.append(skeleton.get_bone_global_pose(i).origin)
 		feet_basis.append(skeleton.get_bone_global_pose(i).basis.orthonormalized().get_rotation_quaternion())
 	sword_side="R" if slot in [0,1] else "L"
-	bow_side=sword_side
 	if bow_mode:
 		# Remove decorative swords and the shield for the two-handed bow
 		# pose. Keep the exact original skinned people, cloth and textures.
@@ -478,21 +477,22 @@ func _aim_blade(target:Vector3,weight:float)->void:
 	var delta:=Quaternion(axis.normalized(),target.normalized())
 	_set_global_rotation(wrist,Quaternion.IDENTITY.slerp(delta,weight)*q)
 
-func _curl_first_grip()->void:
+func _curl_first_grip(side:String="R",strength:float=1.0)->void:
 	# Preserve wrist and natural finger lengths; only flex the four fingers
 	# and thumb into a supported closed visual grasp.
+	var direction:float=-1.0 if side=="R" else 1.0
 	for finger in range(2,6):
 		for joint in range(1,4):
-			var k:="finger%d-%d.R"%[finger,joint]
+			var k:="finger%d-%d.%s"%[finger,joint,side]
 			if not bone.has(k):continue
 			var i:int=bone[k]
-			var angle:float=[-.45,-.74,-.45][joint-1]
+			var angle:float=direction*strength*[.45,.74,.45][joint-1]
 			skeleton.set_bone_pose_rotation(i,(skeleton.get_bone_pose_rotation(i)*Quaternion(Vector3.RIGHT,angle)).normalized())
 	for joint in range(1,4):
-		var k:="finger1-%d.R"%joint
+		var k:="finger1-%d.%s"%[joint,side]
 		if bone.has(k):
 			var i:int=bone[k]
-			skeleton.set_bone_pose_rotation(i,(skeleton.get_bone_pose_rotation(i)*Quaternion(Vector3.RIGHT,-.18)).normalized())
+			skeleton.set_bone_pose_rotation(i,(skeleton.get_bone_pose_rotation(i)*Quaternion(Vector3.RIGHT,.18*direction*strength)).normalized())
 
 func _draw_side()->String:
 	return "L" if bow_side=="R" else "R"
@@ -573,7 +573,17 @@ func _archery_equip(phase:float)->void:
 	var grip_up:Vector3=(skeleton.global_transform.basis.inverse()*back.basis.y).normalized()
 	var carry_up:Vector3=(Vector3.UP*.72+forward*.69).normalized()
 	_align_bow_hand(grip_up.lerp(carry_up,draw_out))
-	if slot==0:_curl_first_grip()
+	_curl_first_grip(bow_side,smoothstep(.34,.70,phase))
+	# Match the first shooting key while the right hand comes into reach.
+	# This same transfer is reversed by the stow clip.
+	var draw_side:=_draw_side()
+	var draw_upper:="upperarm."+draw_side
+	var draw_wrist:="wrist."+draw_side
+	var draw_start:=_pos(draw_wrist)
+	var draw_rest:=_pos(draw_upper)+(-side*.10+forward*.09-Vector3.UP*.30)/rig_scale
+	var draw_goal:=draw_start.lerp(draw_rest,draw_out)
+	if draw_out>0.0:
+		_two_segment(draw_upper,"forearm."+draw_side,draw_wrist,draw_goal,-side+Vector3.DOWN*.26-forward*.20)
 
 func _archery_transition_finished(clip:StringName)->void:
 	if active_motion=="equip" and clip==&"trial/equip":
@@ -586,7 +596,7 @@ func _archery_pose(t:float)->void:
 	var upper:="upperarm."+bow_side
 	var draw_upper:="upperarm."+other
 	var side:=Vector3(signf(_pos(upper).x),0,0)
-	var ready:=smoothstep(.08,.38,t)*(1.0-smoothstep(1.58,2.08,t))
+	var ready:=smoothstep(0.0,.38,t)*(1.0-smoothstep(1.58,2.08,t))
 	var draw:=smoothstep(.37,.92,t)
 	var release:=smoothstep(1.18,1.28,t)
 	var settle:=smoothstep(1.42,2.10,t)
@@ -600,7 +610,7 @@ func _archery_pose(t:float)->void:
 	var bow_goal:=bow_rest.lerp(bow_ready,ready)
 	_two_segment(upper,"forearm."+bow_side,"wrist."+bow_side,bow_goal,side+Vector3.DOWN*.32)
 	_align_bow_hand((Vector3.UP*.72+forward*.69).normalized().lerp(Vector3.UP,ready))
-	if slot==0:_curl_first_grip()
+	_curl_first_grip(bow_side)
 	var pull_sh:=_pos(draw_upper)
 	var rest:=pull_sh+(-side*.10+forward*.09-Vector3.UP*.30)/rig_scale
 	var approach:=_grip_center(bow_side)-forward*(.09/rig_scale)
@@ -751,7 +761,8 @@ func _bake(state:String)->Animation:
 	var positions:Array[int]=[]
 	var moving_strike_bones:Array[int]=[]
 	if state=="strike":
-		var keys:Array=["spine","chest","upperarm."+sword_side,"forearm."+sword_side,"wrist."+sword_side]
+		var holding:=bow_side if bow_mode else sword_side
+		var keys:Array=["spine","chest","upperarm."+holding,"forearm."+holding,"wrist."+holding]
 		if bow_mode:
 			var other:=_draw_side()
 			keys.append_array(["head","upperarm."+other,"forearm."+other,"wrist."+other])

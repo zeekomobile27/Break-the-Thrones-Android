@@ -21,6 +21,7 @@ const GOLD=ROYAL.GOLD
 const LIGHT=ROYAL.LIGHT
 const DURATIONS={1:1200000,2:5400000}
 const ACTIONS=["recruit","start_training","finish_training"]
+const SHARD_ACTIONS=["claim_shard_reward","upgrade_with_shards"]
 var session:Node
 var language:="ar"
 var snapshot:Dictionary={}
@@ -35,6 +36,9 @@ var time_label:Label
 var finish_button:Button
 var timer:Timer
 var receipt_tick:=0
+var request_action:=""
+var rendered_roster:Array=[]
+var rendered_stage:Array=[]
 var roster:HBoxContainer
 var roster_scroll:ScrollContainer
 var hero_stage_holder:Control
@@ -212,18 +216,33 @@ func _primary(value:String,cb:Callable,level:int)->Button:
 static func _integer(value:Variant,lo:int,hi:int)->bool:
 	return (value is int or value is float) and is_finite(float(value)) and floorf(float(value))==float(value) and float(value)>=lo and float(value)<=hi
 
+static func _valid_shards(wallet:Variant,level:int)->bool:
+	if not wallet is Dictionary or not _integer(wallet.get("balance"),0,320000) or not _integer(wallet.get("revision"),0,32):return false
+	if not _integer(wallet.get("upgradeCount"),0,maxi(0,level-1)) or int(wallet.upgradeCount)>int(wallet.revision):return false
+	if not _integer(wallet.get("upgradeCost"),0,10000) or not wallet.get("availableRewards") is Array or wallet.availableRewards.size()>32:return false
+	if level in [0,3] and int(wallet.upgradeCost)!=0:return false
+	var seen:Dictionary={}
+	for reward in wallet.availableRewards:
+		if not reward is Dictionary or not reward.get("key") is String or reward.key.is_empty() or reward.key.length()>40 or seen.has(reward.key) or not _integer(reward.get("amount"),1,10000):return false
+		seen[reward.key]=true
+	return true
+
 static func valid_snapshot(data:Variant)->bool:
 	if not data is Dictionary or not _integer(data.get("schemaVersion"),1,1) or data.get("hero")!="road-companion" or not _integer(data.get("maxLevel"),3,3) or not _integer(data.get("lockedCompanions"),2,2):return false
 	if not _integer(data.get("level"),0,3) or not _integer(data.get("revision"),0,5) or not _integer(data.get("homeTier"),0,1000) or not _integer(data.get("minimumHome"),2,2) or not _integer(data.get("serverTimeMs"),1,9007199254740991):return false
 	if not data.get("chapterComplete") is bool or not data.get("recruitAvailable") is bool:return false
 	var level:=int(data.level)
+	var upgrades:=0
+	if data.has("shards"):
+		if not _valid_shards(data.shards,level):return false
+		upgrades=int(data.shards.upgradeCount)
 	if data.recruitAvailable!=(level==0 and data.chapterComplete and int(data.homeTier)>=2):return false
 	if not data.has("training"):return false
 	var tr:Variant=data.training
 	if tr==null:
-		if int(data.revision)!=(0 if level==0 else 1+(level-1)*2):return false
+		if int(data.revision)!=(0 if level==0 else 1+(level-1)*2-upgrades):return false
 		return _integer(data.get("trainingDurationMs"),DURATIONS.get(level,0),DURATIONS.get(level,0))
-	if not tr is Dictionary or level<1 or level>=3 or int(data.revision)!=level*2:return false
+	if not tr is Dictionary or level<1 or level>=3 or int(data.revision)!=level*2-upgrades:return false
 	if not _integer(tr.get("targetLevel"),level+1,level+1) or not _integer(tr.get("startedAtMs"),1,int(data.serverTimeMs)):return false
 	if not _integer(tr.get("readyAtMs"),int(tr.startedAtMs)+DURATIONS[level],int(tr.startedAtMs)+DURATIONS[level]):return false
 	var remaining:=maxi(0,int(tr.readyAtMs)-int(data.serverTimeMs))
@@ -232,6 +251,10 @@ static func valid_snapshot(data:Variant)->bool:
 static func matching_receipt(data:Dictionary,req:Dictionary)->bool:
 	var r:Variant=data.get("receipt")
 	if not r is Dictionary or r.get("requestId")!=req.get("requestId") or r.get("action")!=req.get("action") or not r.get("replayed") is bool:return false
+	if req.action in SHARD_ACTIONS:
+		if not data.has("shards") or int(data.shards.revision)<=int(req.expectedShardRevision):return false
+		if req.action=="upgrade_with_shards" and int(data.revision)<=int(req.expectedRevision):return false
+		return r.replayed or int(data.shards.revision)==int(req.expectedShardRevision)+1
 	return int(data.revision)>int(req.expectedRevision) and (r.replayed or int(data.revision)==int(req.expectedRevision)+1)
 
 func open_for(auth_session:Node,lang:String)->void:
@@ -246,11 +269,12 @@ func open_for(auth_session:Node,lang:String)->void:
 	detail=""
 	close_button.text=_t("إغلاق","Close")
 	show()
-	if requesting:_render()
-	else:_request({"action":"open"})
+	if not requesting and pending.is_empty():_request({"action":"open"})
+	else:_render()
 
 func close()->void:
 	_release_preview()
+	rendered_stage.clear()
 	# The single ~6.4 MiB exact scene cache is useful for repeat opens,
 	# but never retain it if Android cannot report 512 MiB of free memory.
 	if OS.has_feature("android") and int(OS.get_memory_info().get("available",-1))<512*1024*1024:
@@ -265,6 +289,7 @@ func clear_session()->void:
 	generation+=1
 	session=null
 	requesting=false
+	request_action=""
 	status=""
 	snapshot={}
 	pending={}
@@ -275,6 +300,7 @@ func clear_session()->void:
 func _request(req:Dictionary)->void:
 	if requesting or not is_instance_valid(session):return
 	requesting=true
+	request_action=req.action
 	status=""
 	if req.action!="open":pending=req.duplicate()
 	var epoch:=generation
@@ -282,9 +308,10 @@ func _request(req:Dictionary)->void:
 	var reply:Variant=await session.hero_request(req)
 	if epoch!=generation:return
 	requesting=false
+	request_action=""
 	if not reply is Dictionary or not reply.get("ok",false):
 		var reason:=str(reply.get("error","HERO_UNAVAILABLE")) if reply is Dictionary else "HERO_UNAVAILABLE"
-		if reason in ["HERO_STATE_CHANGED","HERO_REQUIREMENTS_NOT_MET","HERO_TRAINING_NOT_READY","HERO_TRAINING_UNAVAILABLE","HERO_ALREADY_RECRUITED","HERO_REQUEST_REUSED"]:
+		if reason in ["HERO_STATE_CHANGED","HERO_REQUIREMENTS_NOT_MET","HERO_TRAINING_NOT_READY","HERO_TRAINING_UNAVAILABLE","HERO_ALREADY_RECRUITED","HERO_REQUEST_REUSED","HERO_SHARD_STATE_CHANGED","HERO_SHARD_REWARD_UNAVAILABLE","HERO_SHARD_UPGRADE_UNAVAILABLE"]:
 			pending={}
 			status=_t("تغيّرت حالة الرفيق. حدّث البيانات قبل المتابعة.","Companion state changed. Refresh before continuing.")
 		else:status=_t("تعذّر الاتصال. أعد المحاولة؛ لم نغير حالتك محليًا.","Connection unavailable. Retry; your local state has not advanced.")
@@ -295,10 +322,26 @@ func _request(req:Dictionary)->void:
 		status=_t("لم يُؤكِّد السيرفر التقدم. حدّث الحالة.","The server did not confirm progress. Refresh the state.")
 		_render()
 		return
+	if not snapshot.is_empty() and int(received.revision)<int(snapshot.revision):
+		status=_t("لم يُؤكِّد السيرفر التقدم. حدّث الحالة.","The server did not confirm progress. Refresh the state.")
+		_render()
+		return
+	if req.action=="open" and not snapshot.is_empty() and int(received.revision)==int(snapshot.revision) and int(received.serverTimeMs)<int(snapshot.serverTimeMs):
+		_render()
+		return
 	snapshot=received.duplicate(true)
-	pending={}
+	# An ambiguous response keeps the original ID until a receipt or a
+	# newer authoritative revision resolves that attempt.
+	if req.action!="open" or _pending_advanced(snapshot):
+		pending={}
 	receipt_tick=Time.get_ticks_msec()
 	_render()
+
+func _pending_advanced(data:Dictionary)->bool:
+	if pending.is_empty():return false
+	if pending.action in SHARD_ACTIONS:
+		return data.has("shards") and int(data.shards.revision)>int(pending.expectedShardRevision)
+	return int(data.revision)>int(pending.expectedRevision)
 
 func _refresh()->void:_request({"action":"open"})
 func _retry()->void:_request(pending.duplicate() if not pending.is_empty() else {"action":"open"})
@@ -309,6 +352,16 @@ func _action(action:String)->void:
 	if action=="start_training" and int(snapshot.trainingDurationMs)<=0:return
 	if action=="finish_training" and snapshot.training==null:return
 	_request({"action":action,"hero":"road-companion","expectedRevision":int(snapshot.revision),"requestId":Crypto.new().generate_random_bytes(16).hex_encode()})
+
+func _shard_action(action:String,reward:String="")->void:
+	if slot!=0 or requesting or not pending.is_empty() or not snapshot.has("shards") or action not in SHARD_ACTIONS:return
+	var wallet:Dictionary=snapshot.shards
+	var req:={"action":action,"hero":"road-companion","expectedRevision":int(snapshot.revision),"expectedShardRevision":int(wallet.revision),"requestId":Crypto.new().generate_random_bytes(16).hex_encode()}
+	if action=="claim_shard_reward":
+		if not wallet.availableRewards.any(func(option):return option.key==reward):return
+		req.reward=reward
+	elif int(wallet.upgradeCost)==0 or int(wallet.balance)<int(wallet.upgradeCost):return
+	_request(req)
 
 func _estimate_remaining()->int:
 	if snapshot.is_empty() or snapshot.training==null:return 0
@@ -321,7 +374,7 @@ func _update_countdown()->void:
 	var secs:=ceili(float(_estimate_remaining())/1000)
 	var display:="%02d:%02d:%02d"%[secs/3600,(secs%3600)/60,secs%60]
 	time_label.text=_t("الوقت التقريبي المتبقي: ","Estimated remaining time: ")+display
-	finish_button.disabled=secs>0 or requesting
+	finish_button.disabled=secs>0 or requesting or not pending.is_empty()
 	if secs==0:timer.stop()
 
 func _empty_node(host:Node)->void:
@@ -339,13 +392,19 @@ func _show_detail(key:String)->void:
 	_render()
 
 func _render_roster()->void:
+	var stamp:=[language,slot,trial_claimed,int(snapshot.get("level",0))]
+	if stamp==rendered_roster:return
+	rendered_roster=stamp
 	_empty_node(roster)
 	var names:Array=ASSETS.AR if language=="ar" else ASSETS.EN
 	var owned:=not snapshot.is_empty() and int(snapshot.level)>0
-	var practice_label:=_t("مملوك للتجربة","Practice unlocked")
+	var practice_label:=_t("تجربة مجانية","Free practice")
 	
 	for i in ASSETS.HERO_PATHS.size():
-		var b:=SH.button(names[i]+("\n"+practice_label if trial_claimed else "\n"+_t("معاينة فقط","Preview only") if i>0 else ("\n"+_t("درجة %d","Lv %d")%int(snapshot.get("level",0)) if owned else "\n"+_t("غير منضم","Not recruited"))),_choose_slot.bind(i),18 if language=="ar" else 15)
+		var card_state:=_t("معاينة فقط","Preview only") if i>0 else _t("غير منضم","Not recruited")
+		if i==0 and owned:card_state=_t("درجة %d","Lv %d")%int(snapshot.level)
+		elif trial_claimed:card_state=practice_label
+		var b:=SH.button(names[i]+"\n"+card_state,_choose_slot.bind(i),18 if language=="ar" else 15)
 		b.icon=ROSTER_PORTRAITS[i]
 		b.expand_icon=true
 		b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
@@ -355,14 +414,14 @@ func _render_roster()->void:
 		b.size_flags_vertical=Control.SIZE_SHRINK_BEGIN
 		SH.apply(b,i==slot)
 		roster.add_child(b)
-	collection=ROYAL.label(_t("الرفاق\n%d من 4","Companions\n%d / 4")%(4 if trial_claimed else int(owned)),17,ROYAL.MUTED)
+	collection=ROYAL.label(_t("المملوك\n%d من 4","Owned\n%d / 4")%int(owned),17,ROYAL.MUTED)
 	# Explicit bidi paragraph direction; English digits and slash must
 	# never be reordered by the current Arabic system locale.
 	collection.layout_direction=Control.LAYOUT_DIRECTION_RTL if language=="ar" else Control.LAYOUT_DIRECTION_LTR
 	collection.text_direction=Control.TEXT_DIRECTION_RTL if language=="ar" else Control.TEXT_DIRECTION_LTR
 	collection.custom_minimum_size.x=100
 	collection.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
-	collection.tooltip_text=_t("فتح محلي مؤقت؛ لا ملكية أو تقدم على الخادم","Temporary local practice only; no server ownership or progression") if trial_claimed else _t("عدد الرفاق المنضمين المؤكد","Confirmed recruited companion count")
+	collection.tooltip_text=_t("عدد الرفاق المنضمين المؤكد","Confirmed recruited companion count")
 	roster.add_child(collection)
 	call_deferred("_ensure_selected_visible")
 
@@ -422,6 +481,11 @@ func _side_button(text:String,key:String,texture:Texture2D)->Button:
 	return b
 
 func _render_stage()->void:
+	var stamp:=[visible,language,slot,detail]
+	if slot==0 and detail=="gear" and snapshot.has("shards"):
+		stamp.append_array([snapshot.shards.revision,requesting,not pending.is_empty(),status])
+	if stamp==rendered_stage:return
+	rendered_stage=stamp
 	if is_instance_valid(preview) and is_instance_valid(preview.get_parent()):preview.get_parent().remove_child(preview)
 	if not visible:_release_preview()
 	_empty_node(stage)
@@ -573,12 +637,36 @@ func _render_detail_overlay(holder:Control)->void:
 	column.add_child(scroll)
 	var label:=ROYAL.label(msg,21,LIGHT)
 	label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	scroll.add_child(label)
+	if detail=="gear" and slot==0 and snapshot.has("shards"):
+		var content:=VBoxContainer.new()
+		content.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		scroll.add_child(content)
+		content.add_child(label)
+		_render_shards(content)
+	else:
+		scroll.add_child(label)
 	if detail=="help" and slot==0:
 		column.add_child(SH.button(_t("تحديث الحالة","Refresh state"),_refresh,18))
 	if detail=="help" and is_instance_valid(preview):
 		column.add_child(ROYAL.label(_t("معاينة متحركة ثابتة، بلا تدوير. فتح التجربة لا يغير الملكية.","Animated fixed portrait, no rotation. Practice does not change ownership."),17,ROYAL.MUTED))
 	column.add_child(SH.button(_t("إغلاق التفاصيل","Close details"),_show_detail.bind(detail),18))
+
+func _render_shards(column:VBoxContainer)->void:
+	var wallet:Dictionary=snapshot.shards
+	column.add_child(ROYAL.label(_t("الشظايا المؤكدة: %d","Confirmed shards: %d")%int(wallet.balance),17,GOLD))
+	var waiting:=requesting or not pending.is_empty()
+	for reward in wallet.availableRewards:
+		var claim:=SH.button(_t("تحصيل %d شظية","Claim %d shards")%int(reward.amount),_shard_action.bind("claim_shard_reward",reward.key),17)
+		claim.disabled=waiting
+		column.add_child(claim)
+	if int(wallet.upgradeCost)>0:
+		var upgrade:=SH.button(_t("ترقية • %d شظية","Upgrade • %d shards")%int(wallet.upgradeCost),_shard_action.bind("upgrade_with_shards"),17)
+		upgrade.disabled=waiting or int(wallet.balance)<int(wallet.upgradeCost)
+		column.add_child(upgrade)
+	if not status.is_empty():
+		column.add_child(ROYAL.label(status,16,LIGHT))
+		column.add_child(SH.button(_t("إعادة المحاولة","Retry"),_retry,17))
+
 
 func _render()->void:
 	if not is_instance_valid(body):return
@@ -594,13 +682,24 @@ func _render()->void:
 		_put(_t("متاح للتجربة مؤقتًا","Temporarily unlocked for practice") if trial_claimed else _t("معاينة البطل فقط","Hero preview only"),25,GOLD)
 		_put(_t("الامتلاك الدائم والشظايا غير متاحين بعد.","Permanent ownership and shards are not available yet."))
 		return
-	if requesting:
-		_put(_t("جاري استرجاع حالة الرفيق…","Retrieving companion state…"),21,GOLD)
+	if requesting and (request_action!="open" or snapshot.is_empty()):
+		var message:=_t("جاري استرجاع حالة الرفيق…","Retrieving companion state…")
+		match request_action:
+			"recruit":message=_t("جاري تأكيد انضمام الرفيق…","Confirming recruitment…")
+			"start_training":message=_t("جاري بدء التأهيل…","Starting readiness training…")
+			"finish_training":message=_t("جاري تأكيد اكتمال التأهيل…","Confirming readiness…")
+			"claim_shard_reward":message=_t("جاري تأكيد المكافأة…","Confirming reward…")
+			"upgrade_with_shards":message=_t("جاري تأكيد ترقية البطل…","Confirming hero upgrade…")
+		_put(message,21,GOLD)
 		return
 	if not status.is_empty():
 		_put(status)
 		_btn(_t("إعادة المحاولة","Retry"),_retry)
 		_btn(_t("تحديث الحالة","Refresh"),_refresh)
+		return
+	if not pending.is_empty():
+		_put(_t("بانتظار تأكيد المحاولة السابقة.","Waiting to confirm the previous attempt."),21,GOLD)
+		_btn(_t("إعادة المحاولة","Retry"),_retry)
 		return
 	if snapshot.is_empty():
 		_put(_t("حالة الرفيق غير متاحة حاليًا.","The companion is currently unavailable."))
@@ -617,6 +716,7 @@ func _render()->void:
 			var minutes:=int(snapshot.trainingDurationMs)/60000
 			var action:=_primary(_t("التأهيل\n%d دقيقة • مجانًا","Train\n%d min • Free")%minutes,_action.bind("start_training"),level)
 			action.tooltip_text=_t("بدء التأهيل المجاني","Start free readiness")
+			action.disabled=requesting
 		else:
 			var action:=_primary(_t("اكتمل التأهيل","Readiness complete"),func():pass,level)
 			action.disabled=true
@@ -639,7 +739,7 @@ func _render()->void:
 		info_label.text=_t("الانضمام: الفصل الأول • القلعة مستوى %d","Recruit: Chapter One • Castle level %d")%int(snapshot.minimumHome)
 		info.add_child(ROYAL.label(_t("الفصل: %s • القلعة: %d","Chapter: %s • Castle: %d")%[(_t("مكتمل","Complete") if snapshot.chapterComplete else _t("غير مكتمل","Incomplete")),int(snapshot.homeTier)],17))
 		var b:=_primary(_t("استقبال الرفيق مجانًا","Welcome companion for free"),_action.bind("recruit"),level)
-		b.disabled=not snapshot.recruitAvailable
+		b.disabled=not snapshot.recruitAvailable or requesting
 	else:
 		var progress:=ProgressBar.new()
 		progress.max_value=3

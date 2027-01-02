@@ -162,6 +162,8 @@ func _run()->void:
 	var prior_speed:float=trial.current_speed
 	var boosted_speed:=0.0
 	var motions:Dictionary={}
+	var arrival_steps:=[-1,-1,-1,-1]
+	var shot_steps:=[-1,-1,-1,-1]
 	var saw_gate:=false
 	var own_exit_crossed:Array[bool]=[false,false,false,false]
 	var own_origin:Vector3=scene.lots[scene.own_seat].position
@@ -176,7 +178,7 @@ func _run()->void:
 				assert(absf((trial.progress-before_progress)/.1-trial.current_speed)<.001)
 				var exact:float=trial.RUN_SPEED*(1.0+float(trial.boost_percent)/100.0)
 				if absf(trial.current_speed-exact)<.001:ratio_samples[trial.boost_percent]+=1
-			assert(architecture[chosen].visible and architecture[chosen].material_overlay==null)
+			assert(architecture[chosen].visible!=trial.volley_started and architecture[chosen].material_overlay==null)
 			if trial.boost_percent==25:boosted_speed=maxf(boosted_speed,trial.current_speed)
 			if trial.boost_percent==50:boosted_50_speed=maxf(boosted_50_speed,trial.current_speed)
 			if not boost_tested and trial.progress>8.0:
@@ -198,7 +200,13 @@ func _run()->void:
 				if absf(a.position.x-own_origin.x)<.05 and absf(a.position.z-own_origin.z-4.21)<.35:own_exit_crossed[i]=true
 				motions[a.active_motion]=true
 				if a.active_motion=="run":assert(absf(a.animation_player.speed_scale-trial.current_speed/trial.RUN_SPEED)<.002)
+				var remaining:float=float(trial.tracks[i].length)-trial._actor_distance(i,trial.progress)
+				if arrival_steps[i]<0 and remaining<=.005:
+					assert(a.active_motion=="equip","The bow must leave its shoulder on the row arrival frame")
+					arrival_steps[i]=count
 				a.animation_player.advance(.10)
+				a._sync_archery()
+				if shot_steps[i]<0 and a.archery.shot_count>0:shot_steps[i]=count
 		count+=1
 		assert(count<8000,"NPC practice did not arrive")
 		if count==80:await _capture("house-route-running")
@@ -215,12 +223,21 @@ func _run()->void:
 	assert(trial.boost_percent==50 and not trial.boost_button.visible and not trial.boost_50_button.visible)
 	assert(ratio_samples[0]>=15 and ratio_samples[25]>=15 and ratio_samples[50]>=15)
 	assert(motions.has("run") and not motions.has("walk") and not motions.has("duck"))
-	# Arrive with equipment stowed, draw it smoothly before firing.
-	for a in trial.actors:assert(a.active_motion=="equip" or a.active_motion=="strike")
-	for i in 12:
-		if trial.actors.all(func(a):return a.active_motion=="strike"):break
-		for a in trial.actors:a.animation_player.advance(.1)
+	# Capture each first release. Waiting for the whole row while idle
+	# would miss this bound for the earlier arrivals.
+	assert(arrival_steps.all(func(step):return step>=0))
+	for i in 23:
+		if not shot_steps.has(-1):break
+		for j in trial.actors.size():
+			var a:Node3D=trial.actors[j]
+			assert(a.active_motion in ["equip","strike"])
+			a.animation_player.advance(.1)
+			a._sync_archery()
+			if shot_steps[j]<0 and a.archery.shot_count>0:shot_steps[j]=count+i
 		trial._process(.1)
+	for i in 4:
+		assert(shot_steps[i]>=arrival_steps[i] and shot_steps[i]-arrival_steps[i]<=20)
+		print("HOUSE_FIRST_ARROW slot=",i," delay_seconds=",float(shot_steps[i]-arrival_steps[i])*.1)
 	for i in 4:
 		var a:Node3D=trial.actors[i]
 		assert(a.active_motion=="strike")
@@ -239,7 +256,7 @@ func _run()->void:
 		excursion=maxf(excursion,trial.actors[0].archery.upper_tip.global_position.distance_to(start_tip))
 	assert(excursion>.12)
 	var lifted:Array[float]=[0.0,0.0,0.0,0.0]
-	for i in 36:
+	for i in 10:
 		for j in trial.actors.size():
 			var a:Node3D=trial.actors[j]
 			a.animation_player.advance(.1)

@@ -27,6 +27,7 @@ var smoke_trail:CPUParticles3D
 static var _trail_meshes:Array[QuadMesh]=[]
 var _slot:=0
 var _bow_forward:=Vector3.BACK
+var _split_string:=true
 const DRAW_READY:=0.32
 const RELEASE:=1.18
 const TRAVEL_END:=1.60
@@ -70,6 +71,9 @@ func setup(which:int,roof_fire:bool=false)->void:
 		_string_mesh.material=_mat(Color("#d6c5aa"),false)
 	string_top=_instance(_string_mesh,"UpperVisualBowstring")
 	string_bottom=_instance(_string_mesh,"LowerVisualBowstring")
+	string_top.reparent(bow,false)
+	string_bottom.reparent(bow,false)
+	_set_string(false,Vector3.ZERO)
 	arrow=_instance(_arrow_meshes[which],"LocalDecorativeArrow")
 	arrow.hide()
 	if roof_mode:_prepare_trails()
@@ -280,11 +284,24 @@ static func _make_arrow(which:int)->ArrayMesh:
 		fx.commit(mesh)
 	return mesh
 
-func _segment(obj:MeshInstance3D,a:Vector3,b:Vector3)->void:
+func _string_span(a:Vector3,b:Vector3)->Transform3D:
 	var diff:=b-a
 	var length:=maxf(diff.length(),.0001)
 	var q:=Quaternion(Vector3.UP,diff/length)
-	obj.global_transform=Transform3D(Basis(q)*Basis.from_scale(Vector3(1,length,1)),(a+b)*.5)
+	return Transform3D(Basis(q)*Basis.from_scale(Vector3(1,length,1)),(a+b)*.5)
+
+func _set_string(tensioned:bool,nock:Vector3)->void:
+	if tensioned!=_split_string:
+		_split_string=tensioned
+		string_bottom.visible=tensioned
+		if not tensioned:
+			# At rest both halves are collinear. The bow carries one
+			# fixed cylinder with the same endpoints and radius.
+			string_top.transform=_string_span(lower_tip.position,upper_tip.position)
+	if tensioned:
+		var local_nock:=bow.to_local(nock)
+		string_top.transform=_string_span(upper_tip.position,local_nock)
+		string_bottom.transform=_string_span(lower_tip.position,local_nock)
 
 func sync_hanger(shoulder:Vector3,opposite:Vector3,heading:Vector3)->void:
 	if hanger.size()!=2:return
@@ -325,10 +342,8 @@ func sync(bow_hand:Vector3,draw_hand:Vector3,heading:Vector3,aiming:bool,time_:f
 	var up:=Vector3.UP.lerp((Vector3.UP*.72+_bow_forward*.69).normalized(),1.0-lift)
 	var hand_pose:=Transform3D(_orient(_bow_forward,up),bow_hand)
 	bow.global_transform=back_pose.interpolate_with(hand_pose,equipped_weight)
-	var idle_nock:=bow.to_global(Vector3(0,0,_bow_point(1.0).z))
-	var nock:=draw_hand if ready else idle_nock
-	_segment(string_top,upper_tip.global_position,nock)
-	_segment(string_bottom,lower_tip.global_position,nock)
+	var nock:=draw_hand
+	_set_string(ready,nock)
 	if not aiming:
 		_trails(false)
 		arrow.hide()

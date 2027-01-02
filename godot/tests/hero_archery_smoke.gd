@@ -103,6 +103,7 @@ func _run()->void:
 		actor.set_process(false)
 		actor.animation_player.callback_mode_process=AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 		assert(actor.bow_mode and is_instance_valid(actor.archery))
+		assert(actor.bow_side=="L" and actor._draw_side()=="R")
 		var hidden:=0
 		for m in actor.model.find_children("*","MeshInstance3D",true,false):
 			if m.has_meta("archery_hidden_old_equipment"):
@@ -124,9 +125,11 @@ func _run()->void:
 		actor.set_motion("equip",1.0)
 		actor.animation_player.play("trial/equip",0)
 		var equip_reach:=INF
+		var equip_length:float=actor.animation_player.current_animation_length
+		assert(equip_length<.60)
 		var prior_weight:=-1.0
 		for n in 16:
-			_pose(actor,"equip",float(n)*.66/16.0)
+			_pose(actor,"equip",float(n)*equip_length/16.0)
 			assert(actor.archery.equipped_weight>=prior_weight)
 			prior_weight=actor.archery.equipped_weight
 			if n in [5,6,7]:
@@ -134,11 +137,14 @@ func _run()->void:
 				equip_reach=minf(equip_reach,palm.distance_to(actor.archery.grip.global_position))
 			assert(not actor.archery.arrow.visible)
 		assert(prior_weight>.99 and equip_reach<.21,"Hero never reached the bow")
+		var before_transfer:Vector3=actor.archery.grip.global_position
 		actor.animation_player.advance(.10)
 		assert(actor.active_motion=="strike","Equip clip must trigger archery")
 		print("ARCHERY_EQUIP slot=",slot," hand-to-bow reach=",equip_reach)
 		actor.animation_player.play("trial/strike",0)
 		actor.set_archery_target(Vector3(0,1.24,2.25))
+		_pose(actor,"strike",0.0)
+		assert(before_transfer.distance_to(actor.archery.grip.global_position)<.07,"Bow jumped between equip and draw")
 		var feet:Array[Vector3]=[]
 		var hand_error:=0.0
 		var foot_error:=0.0
@@ -167,7 +173,9 @@ func _run()->void:
 				var label:String=["L","R"][j]
 				foot_error=maxf(foot_error,actor._pos("foot."+label).distance_to(feet[j])*actor.rig_scale)
 			if t>.42 and t<1.16:
-				assert(actor.archery.arrow.visible)
+				assert(actor.archery.arrow.visible and actor.archery.string_bottom.visible)
+				for segment in [actor.archery.string_top,actor.archery.string_bottom]:
+					assert(segment.to_global(Vector3.UP*.5).distance_to(drawer)<.008)
 				arrow_count+=1
 				draw_span=maxf(draw_span,drawer.distance_to(previous_hand))
 				min_aim_distance=minf(min_aim_distance,holder.distance_to(drawer))
@@ -184,6 +192,10 @@ func _run()->void:
 		assert(hand_error<.001 and foot_error<.001)
 		assert(arrow_count>20 and flight_count>10 and draw_span>.11)
 		assert(actor.archery.shot_count==1)
+		assert(not actor.archery.string_bottom.visible)
+		var straight:MeshInstance3D=actor.archery.string_top
+		assert(straight.to_global(Vector3.UP*.5).distance_to(actor.archery.upper_tip.global_position)<.001)
+		assert(straight.to_global(Vector3.DOWN*.5).distance_to(actor.archery.lower_tip.global_position)<.001)
 		assert(max_tip_height<2.15)
 		print("ARCHERY slot=",slot," hand error=",hand_error," feet error=",foot_error," draw span=",draw_span," minimum hand separation=",min_aim_distance," shot=",actor.archery.shot_count," max bow height=",max_tip_height)
 		# Enforce stowing before the run; no weapon or loose arrow in hand.
