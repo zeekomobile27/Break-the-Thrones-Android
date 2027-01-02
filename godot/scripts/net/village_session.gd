@@ -254,6 +254,9 @@ func sign_in_google(strategy_first: bool = false) -> void:
 	var original_epoch:=_epoch
 	var begin_status:=SecureSession.begin_google(GOOGLE_WEB_CLIENT)
 	if begin_status!="OK":
+		# Cancel any native request whose acknowledgement failed to return.
+		# A retry must not inherit a pending picker from this attempt.
+		SecureSession.cancel_google()
 		_busy=false
 		failure.emit(begin_status)
 		return

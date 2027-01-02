@@ -141,6 +141,31 @@ func _compare_native(scene:Node3D,stream:Node3D,label:String,at:Vector3,zoom:flo
 	if baseline.textures>0:assert(result.textures<=baseline.textures+4194304)
 	assert(diff<.05,"Candidate materially changed the original high-quality image")
 
+# Every immutable sector must be represented exactly once, including
+# transitions from whole-map to local blocks and back. Local plans are
+# admitted only when their full AABB is inside the camera at a matching
+# imported LOD signature, so every counted surface is a real saved
+# submission opportunity, not an off-screen sector.
+func _verify_overview_local_plans(stream:Node3D)->int:
+	var local_count:=0
+	var raw_bytes:=0
+	var representation:Dictionary={}
+	for sector in stream.overview_buckets.values():
+		representation[sector.node.get_instance_id()]=int(sector.node.visible)
+	for parent in stream.overview_aggregates:
+		if not parent.active:continue
+		for sector in parent.sectors:representation[sector.node.get_instance_id()]+=1
+	for plan in stream.overview_local_aggregates:
+		raw_bytes+=plan.aggregate.node.multimesh.instance_count*12*4
+		if not plan.active:continue
+		assert(not plan.aggregate.npc_stock)
+		local_count+=(plan.sectors.size()-1)*plan.aggregate.node.multimesh.mesh.get_surface_count()
+		for sector in plan.sectors:representation[sector.node.get_instance_id()]+=1
+	for n in representation.values():assert(n==1,"Duplicate or missing overview sector")
+	assert(raw_bytes==stream.overview_local_buffer_bytes and raw_bytes<=stream.OVERVIEW_LOCAL_BUFFER_BUDGET)
+	assert(stream.overview_local_aggregates.size()<=stream.OVERVIEW_LOCAL_PLAN_LIMIT)
+	return local_count
+
 func _run()->void:
 	graphical=DisplayServer.get_name()!="headless"
 	if graphical:RenderingServer.render_loop_enabled=false
@@ -172,12 +197,16 @@ func _run()->void:
 	var update_count:int=stream.update_count
 	var overview_writes:int=stream.overview_writes
 	var original_position:Vector3=scene.camera.global_position
+	var local_surface_submissions_saved:=_verify_overview_local_plans(stream)
 	for i in 24:
 		scene._pan(Vector2(18.0 if i<12 else -18.0,5.0))
 		scene._sync_camera(1.0)
 		stream.sync_camera()
 		assert(stream.overview_active)
+		local_surface_submissions_saved+=_verify_overview_local_plans(stream)
 	assert(scene.camera.global_position.distance_to(original_position)>3.0)
+	print("OVERVIEW_LOCAL_COALESCING actual 99+owner, 25 poses: saved surface slots ",local_surface_submissions_saved,
+		" local plans ",stream.overview_local_aggregates.size()," raw buffer bytes ",stream.overview_local_buffer_bytes)
 	assert(stream.update_count==update_count and stream.overview_writes==overview_writes)
 	var npc:=scene.npc_homes[3].find_child("ReferenceHome1",true,false) as MeshInstance3D
 	npc.hide()

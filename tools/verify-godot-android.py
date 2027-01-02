@@ -36,7 +36,8 @@ def native(path, prefix):
         dex_bytes=[archive.read(f) for f in dex]
         for descriptor in (b"Lcom/zeekoltd/lotv/LotvSecureSession;",b"Lcom/zeekoltd/lotv/LotvGoogleSignIn;",b"Landroidx/credentials/CredentialManager;",b"Lcom/google/android/libraries/identity/googleid/GoogleIdTokenCredential;"):
             require(any(descriptor in d for d in dex_bytes),"native authentication component missing in DEX: "+descriptor.decode())
-        require(any(b"readSession" in d and b"storeToken" in d for d in dex_bytes),"encrypted restore bridge methods missing")
+        require(any(b"readSession" in d and b"storeTokenStatus" in d for d in dex_bytes),"encrypted restore bridge methods missing")
+        require(any(b"beginGoogleRequest" in d and b"takeResult" in d for d in dex_bytes), "Google String ABI methods missing")
         require(any(b"Lcom/zeekoltd/lotv/LotvExitInfo;" in d and b"getHistoricalProcessExitReasons" in d for d in dex_bytes), "Android local exit diagnostics bridge missing")
     return count
 

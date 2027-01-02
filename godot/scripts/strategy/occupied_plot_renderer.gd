@@ -10,6 +10,9 @@ const OVERVIEW_ENTER:=185.0
 const OVERVIEW_EXIT:=167.0
 const OVERVIEW_CELL:=80.0
 const OVERVIEW_COALESCE_RECHECK:=.75
+# Extra immutable transform memory only; meshes and textures are reused.
+const OVERVIEW_LOCAL_BUFFER_BUDGET:=128*1024
+const OVERVIEW_LOCAL_PLAN_LIMIT:=48
 # Camera focus is grounded and its approved fixed pitch is .56 radians.
 # At the exit threshold, even the lowest camera is above these ranges.
 const OVERVIEW_MIN_EYE_Y:=88.0
@@ -62,6 +65,11 @@ var overview_buckets:Dictionary={}
 var overview_native_rows:Array[Dictionary]=[]
 var overview_native_stock:Array[Dictionary]=[]
 var overview_aggregates:Array[Dictionary]=[]
+# The map-wide group may cross a portrait edge; exact local groups can
+# still coalesce without uploads. Keep children resident once built.
+var overview_local_aggregates:Array[Dictionary]=[]
+var overview_local_merge_enabled:=true
+var overview_local_buffer_bytes:=0
 var overview_last_pose:=Transform3D.IDENTITY
 var overview_last_size:=Vector2.ZERO
 var overview_last_fov:=0.0
@@ -300,6 +308,10 @@ func invalidate()->void:
 	for plan in overview_aggregates:
 		plan.aggregate.node.free()
 	overview_aggregates.clear()
+	for plan in overview_local_aggregates:
+		plan.aggregate.node.free()
+	overview_local_aggregates.clear()
+	overview_local_buffer_bytes=0
 	overview_last_size=Vector2.ZERO
 	overview_native_rows.clear()
 	overview_native_stock.clear()
@@ -346,7 +358,7 @@ func _prepare_overview()->void:
 		var cell:=Vector2i(floori(row.center.x/OVERVIEW_CELL),floori(row.center.z/OVERVIEW_CELL))
 		var key:="%s:%s"%[row.key,str(cell)]
 		if not overview_buckets.has(key):
-			overview_buckets[key]={"rows":[],"count":0,"scale":0.0,"architecture":true,"node":null}
+			overview_buckets[key]={"rows":[],"count":0,"scale":0.0,"architecture":true,"node":null,"cell":cell}
 		var bucket:Dictionary=overview_buckets[key]
 		bucket.rows.append(row)
 		bucket.count+=int(row.count)
@@ -369,14 +381,36 @@ func _prepare_overview()->void:
 		# If the catalog could not describe an imported mesh, retain its
 		# ordinary native sector LOD on the baseline path.
 		if group.lod_data.thresholds.is_empty() and not MOBILE_CACHE.key(group.mesh).is_empty():continue
-		var aggregate:Dictionary={"rows":[],"count":0,"scale":0.0,"architecture":false}
+		var parent:=_make_aggregate_plan(sectors,group)
+		overview_aggregates.append(parent)
+		if not overview_local_merge_enabled or sectors.size()<3:continue
+		var clusters:Dictionary={}
 		for sector in sectors:
-			aggregate.rows.append_array(sector.rows)
-			aggregate.count+=int(sector.count)
-			aggregate.scale=maxf(aggregate.scale,float(sector.scale))
-		_make_overview_batch(aggregate,group)
-		overview_aggregates.append({"aggregate":aggregate,"sectors":sectors,
-			"thresholds":group.lod_data.thresholds,"active":false})
+			var cell:Vector2i=sector.cell
+			var block:=Vector2i(floori(float(cell.x)*.5),floori(float(cell.y)*.5))
+			if not clusters.has(block):clusters[block]=[]
+			clusters[block].append(sector)
+		for cluster in clusters.values():
+			# A singleton already draws once. Do not duplicate the full parent.
+			if cluster.size()<2 or cluster.size()==sectors.size():continue
+			var bytes:=0
+			for sector in cluster:bytes+=int(sector.count)*12*4
+			if overview_local_buffer_bytes+bytes>OVERVIEW_LOCAL_BUFFER_BUDGET or overview_local_aggregates.size()>=OVERVIEW_LOCAL_PLAN_LIMIT:continue
+			overview_local_buffer_bytes+=bytes
+			var child:=_make_aggregate_plan(cluster,group)
+			parent.children.append(child)
+			overview_local_aggregates.append(child)
+			for sector in cluster:sector.local_plan=true
+
+func _make_aggregate_plan(sectors:Array,group:Dictionary)->Dictionary:
+	var aggregate:Dictionary={"rows":[],"count":0,"scale":0.0,"architecture":false}
+	for sector in sectors:
+		aggregate.rows.append_array(sector.rows)
+		aggregate.count+=int(sector.count)
+		aggregate.scale=maxf(aggregate.scale,float(sector.scale))
+	_make_overview_batch(aggregate,group)
+	return {"aggregate":aggregate,"sectors":sectors,
+		"thresholds":group.lod_data.thresholds,"active":false,"children":[]}
 
 func _make_overview_batch(bucket:Dictionary,group:Dictionary)->void:
 	var mm:=MultiMesh.new()
@@ -417,28 +451,48 @@ func _sync_overview_aggregates(camera:Camera3D)->void:
 	var planes:=camera.get_frustum()
 	var pixel_scale:=2.0*tan(deg_to_rad(camera.fov)*.5)*get_viewport().mesh_lod_threshold/maxf(1.0,size.x)
 	for plan in overview_aggregates:
-		var aggregate:Dictionary=plan.aggregate
-		var combine:=_overview_fully_inside(aggregate.world_bounds,planes)
-		if combine and not plan.thresholds.is_empty():
-			var nearest:=INF
-			var farthest:=0.0
+		var combine:=_can_combine_overview(plan,planes,pose.origin,pixel_scale)
+		if combine:
+			if plan.active:continue
+			_set_overview_plan_active(plan,true)
+			for child in plan.children:_set_overview_plan_active(child,false)
+			for sector in plan.sectors:_set_sector_grouped(sector,true)
+		else:
+			_set_overview_plan_active(plan,false)
+			for child in plan.children:
+				var local_combine:=_can_combine_overview(child,planes,pose.origin,pixel_scale)
+				_set_overview_plan_active(child,local_combine)
+				for sector in child.sectors:_set_sector_grouped(sector,local_combine)
 			for sector in plan.sectors:
-				var old_bias:float=sector.node.lod_bias
-				var distance:=_distance_to_bounds(pose.origin,sector.world_bounds)
-				nearest=minf(nearest,maxf(.001,distance-OVERVIEW_COALESCE_RECHECK)/old_bias)
-				farthest=maxf(farthest,(distance+OVERVIEW_COALESCE_RECHECK)/old_bias)
-			# Use exactly the same index tier per surface as the separate
-			# sectors. A merged AABB must not select a heavier or softer tier.
-			combine=_band(plan.thresholds,nearest*pixel_scale)==_band(plan.thresholds,farthest*pixel_scale)
-			if combine:
-				var native_distance:=_distance_to_bounds(pose.origin,aggregate.world_bounds)
-				aggregate.node.lod_bias=maxf(.001,native_distance/maxf(.001,(nearest+farthest)*.5))
-		if combine==bool(plan.active):continue
-		plan.active=combine
-		aggregate.node.visible=combine
+				if not sector.get("local_plan",false):_set_sector_grouped(sector,false)
+
+func _can_combine_overview(plan:Dictionary,planes:Array[Plane],eye:Vector3,pixel_scale:float)->bool:
+	var aggregate:Dictionary=plan.aggregate
+	if not _overview_fully_inside(aggregate.world_bounds,planes):return false
+	if not plan.thresholds.is_empty():
+		var nearest:=INF
+		var farthest:=0.0
 		for sector in plan.sectors:
-			sector.grouped=combine
-			sector.node.visible=not combine
+			var old_bias:float=sector.node.lod_bias
+			var distance:=_distance_to_bounds(eye,sector.world_bounds)
+			nearest=minf(nearest,maxf(.001,distance-OVERVIEW_COALESCE_RECHECK)/old_bias)
+			farthest=maxf(farthest,(distance+OVERVIEW_COALESCE_RECHECK)/old_bias)
+		# Reuse the original exact-band proof, with the same 0.75m guard.
+		if _band(plan.thresholds,nearest*pixel_scale)!=_band(plan.thresholds,farthest*pixel_scale):return false
+		var native_distance:=_distance_to_bounds(eye,aggregate.world_bounds)
+		var bias:=maxf(.001,native_distance/maxf(.001,(nearest+farthest)*.5))
+		if not is_equal_approx(aggregate.node.lod_bias,bias):aggregate.node.lod_bias=bias
+	return true
+
+func _set_overview_plan_active(plan:Dictionary,value:bool)->void:
+	if value==bool(plan.active):return
+	plan.active=value
+	plan.aggregate.node.visible=value
+
+func _set_sector_grouped(sector:Dictionary,value:bool)->void:
+	if value==bool(sector.grouped):return
+	sector.grouped=value
+	sector.node.visible=not value
 
 func _write_overview_bucket(bucket:Dictionary)->void:
 	var mm:MultiMesh=bucket.node.multimesh
@@ -473,6 +527,9 @@ func _set_overview(value:bool)->void:
 	overview_active=value
 	overview_last_size=Vector2.ZERO
 	for plan in overview_aggregates:
+		plan.active=false
+		plan.aggregate.node.hide()
+	for plan in overview_local_aggregates:
 		plan.active=false
 		plan.aggregate.node.hide()
 	for bucket in overview_buckets.values():

@@ -58,6 +58,12 @@ public final class LotvSecureSession {
         }
     }
 
+    // Avoid the Godot 4.8 JNI jboolean-to-integer conversion on the
+    // write acknowledgement. The encrypted format and readback are unchanged.
+    public static String storeTokenStatus(Context context, String token) {
+        return storeToken(context, token) ? "ok" : "failed";
+    }
+
     public static synchronized String readSession(Context context) {
         if (context == null) return "{\"status\":\"unavailable\"}";
         try {

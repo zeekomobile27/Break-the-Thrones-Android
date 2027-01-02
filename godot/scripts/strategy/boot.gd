@@ -659,7 +659,7 @@ func _failure_message(code:String)->String:
 		"GOOGLE_INTERRUPTED","GOOGLE_TIMEOUT":message=_t("توقف اختيار حساب Google أو انتهت مهلته. أعد المحاولة.","Google account selection was interrupted or timed out. Retry.")
 		"GOOGLE_BAD_CREDENTIAL","GOOGLE_CREDENTIAL_TYPE_INVALID","GOOGLE_CREDENTIAL_PARSE_FAILED","GOOGLE_NONCE_MISMATCH","GOOGLE_AUDIENCE_MISMATCH":message=_t("تعذر التحقق الآمن من بيانات Google. أعد المحاولة.","Could not securely verify Google credentials. Retry.")
 		"INVALID_IDP_RESPONSE","INVALID_ID_TOKEN","GOOGLE_FIREBASE_FAILED","GOOGLE_FIREBASE_BAD_RESPONSE":message=_t("تعذر اعتماد تسجيل Google في خادم الحسابات. أعد المحاولة.","Could not complete Google sign-in with the account server. Retry.")
-		"OPERATION_NOT_ALLOWED","API_KEY_ANDROID_APP_BLOCKED","INVALID_API_KEY":message=_t("إعداد تسجيل الدخول يحتاج مراجعة. أعد المحاولة لاحقًا.","Sign-in configuration needs review. Retry later.")
+		"GOOGLE_CONFIG_INVALID","OPERATION_NOT_ALLOWED","API_KEY_ANDROID_APP_BLOCKED","INVALID_API_KEY":message=_t("إعداد تسجيل الدخول يحتاج مراجعة. أعد المحاولة لاحقًا.","Sign-in configuration needs review. Retry later.")
 		"SESSION_STORAGE_UNAVAILABLE":message=_t("تعذر فتح الجلسة المحفوظة مؤقتًا. أعد المحاولة دون حذف الحساب.","Saved session temporarily unavailable. Retry without clearing it.")
 		"NETWORK_ERROR":message=_t("الاتصال غير متاح. أعد المحاولة؛ لن نحذف جلستك.","Network unavailable. Retry; your session is retained.")
 		"BAD_REFRESH_RESPONSE","BAD_ACCOUNT_RESPONSE","BAD_SERVER_RESPONSE":message=_t("تعذر التحقق من الجلسة مؤقتًا. أعد المحاولة دون حذفها.","Could not verify the session temporarily. Retry without clearing it.")
@@ -669,7 +669,7 @@ func _failure_message(code:String)->String:
 		"ACTION_FIELDS_INVALID","ACTION_INVALID":message=_t("تعذر الدخول مؤقتًا. أعد المحاولة؛ حسابك محفوظ.","Sign-in is temporarily unavailable. Retry; your account is retained.")
 		_:message=_t("تعذر إكمال العملية. أعد المحاولة لاحقًا.","Could not complete this action. Please retry later.")
 	# Only fixed, non-sensitive diagnostic categories reach the screen.
-	if code in ["GOOGLE_UNAVAILABLE","GOOGLE_BRIDGE_UNAVAILABLE","GOOGLE_ACTIVITY_UNAVAILABLE","GOOGLE_BRIDGE_CALL_FAILED","GOOGLE_BRIDGE_RESPONSE_INVALID","GOOGLE_REQUEST_NOT_STARTED","GOOGLE_PROVIDER_UNAVAILABLE","GOOGLE_SIGN_IN_FAILED","GOOGLE_PROVIDER_CUSTOM_ERROR","GOOGLE_PROVIDER_UNKNOWN_ERROR","GOOGLE_INTERRUPTED","GOOGLE_TIMEOUT","GOOGLE_BAD_CREDENTIAL","GOOGLE_CREDENTIAL_TYPE_INVALID","GOOGLE_CREDENTIAL_PARSE_FAILED","GOOGLE_NONCE_MISMATCH","GOOGLE_AUDIENCE_MISMATCH","GOOGLE_NO_ACCOUNT","INVALID_IDP_RESPONSE","INVALID_ID_TOKEN","GOOGLE_FIREBASE_FAILED","GOOGLE_FIREBASE_BAD_RESPONSE","OPERATION_NOT_ALLOWED","API_KEY_ANDROID_APP_BLOCKED","INVALID_API_KEY"]:
+	if code in ["GOOGLE_UNAVAILABLE","GOOGLE_BRIDGE_UNAVAILABLE","GOOGLE_ACTIVITY_UNAVAILABLE","GOOGLE_BRIDGE_CALL_FAILED","GOOGLE_BRIDGE_RESPONSE_INVALID","GOOGLE_REQUEST_NOT_STARTED","GOOGLE_CONFIG_INVALID","GOOGLE_PROVIDER_UNAVAILABLE","GOOGLE_SIGN_IN_FAILED","GOOGLE_PROVIDER_CUSTOM_ERROR","GOOGLE_PROVIDER_UNKNOWN_ERROR","GOOGLE_INTERRUPTED","GOOGLE_TIMEOUT","GOOGLE_BAD_CREDENTIAL","GOOGLE_CREDENTIAL_TYPE_INVALID","GOOGLE_CREDENTIAL_PARSE_FAILED","GOOGLE_NONCE_MISMATCH","GOOGLE_AUDIENCE_MISMATCH","GOOGLE_NO_ACCOUNT","INVALID_IDP_RESPONSE","INVALID_ID_TOKEN","GOOGLE_FIREBASE_FAILED","GOOGLE_FIREBASE_BAD_RESPONSE","OPERATION_NOT_ALLOWED","API_KEY_ANDROID_APP_BLOCKED","INVALID_API_KEY"]:
 		message+="\n"+code
 	return message
 

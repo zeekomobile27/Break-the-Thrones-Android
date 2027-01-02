@@ -27,6 +27,12 @@ class FakeJavaBridge extends RefCounted:
 	var wrapper:FakeJavaWrapper
 	var raw:String=""
 	var fail_call:bool=false
+	var start_value:Variant="OK"
+	var starts:int=0
+	func beginGoogleRequest(_activity:Object,_client_id:String)->Variant:
+		starts+=1
+		wrapper.exception="new Java error" if fail_call else null
+		return start_value
 	func takeResult()->String:
 		wrapper.exception="new Java error" if fail_call else null
 		return raw
@@ -38,6 +44,21 @@ func _regress_google_bridge()->void:
 	wrapper.cached=bridge
 	assert(Secure._resolve_class(wrapper,"fixture")==bridge)
 	assert(wrapper.get_exception()!=null)
+	# Regression for the real JNI return type: 1 is not a bool in Godot.
+	var old_jni_ack:Variant=1
+	assert(typeof(old_jni_ack)==TYPE_INT and not old_jni_ack is bool)
+	assert(Secure._begin_google_request(wrapper,bridge,bridge,"fixture")=="OK")
+	assert(bridge.starts==1)
+	bridge.start_value=1
+	assert(Secure._begin_google_request(wrapper,bridge,bridge,"fixture")=="GOOGLE_BRIDGE_CALL_FAILED")
+	bridge.start_value="GOOGLE_REQUEST_NOT_STARTED"
+	assert(Secure._begin_google_request(wrapper,bridge,bridge,"fixture")=="GOOGLE_REQUEST_NOT_STARTED")
+	bridge.start_value="GOOGLE_CONFIG_INVALID"
+	assert(Secure._begin_google_request(wrapper,bridge,bridge,"fixture")=="GOOGLE_CONFIG_INVALID")
+	bridge.start_value="OK"
+	bridge.fail_call=true
+	assert(Secure._begin_google_request(wrapper,bridge,bridge,"fixture")=="GOOGLE_BRIDGE_CALL_FAILED")
+	bridge.fail_call=false
 	assert(Secure._read_google_result(wrapper,bridge).is_empty())
 	wrapper.exception="unrelated error while picker visible"
 	bridge.raw='{"status":"OK","idToken":"fixture-not-a-real-token"}'
@@ -49,7 +70,7 @@ func _regress_google_bridge()->void:
 	assert(Secure._read_google_result(wrapper,bridge).get("status")=="GOOGLE_BRIDGE_RESPONSE_INVALID")
 	wrapper.cached=null
 	assert(Secure._read_google_result(wrapper,Secure._resolve_class(wrapper,"fixture")).get("status")=="GOOGLE_BRIDGE_UNAVAILABLE")
-	print("PASS cached Java class ignores stale unrelated exception and checks only actual Google bridge call")
+	print("PASS native Google string ABI and cached Java class ignore stale unrelated exceptions and check actual calls")
 
 class MockBoot extends "res://scripts/strategy/boot.gd":
 	func _entry_intro_seen()->bool:return true

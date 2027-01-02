@@ -30,18 +30,29 @@ public final class LotvGoogleSignIn {
     private static String result = "";
     private LotvGoogleSignIn() {}
 
-    public static synchronized boolean begin(Activity activity, String clientId) {
-        if (activity == null || clientId == null ||
-            !clientId.matches("[0-9]+-[A-Za-z0-9_-]+\\.apps\\.googleusercontent\\.com") || pending != null) return false;
+    // JavaClassWrapper 4.8 returns JNI jboolean via the uint8_t Variant
+    // constructor, i.e. a GDScript int. Use a String result end-to-end so
+    // starting a real picker cannot be mistaken for a bridge error.
+    public static synchronized String beginGoogleRequest(Activity activity, String clientId) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed())
+            return "GOOGLE_ACTIVITY_UNAVAILABLE";
+        if (clientId == null || !clientId.matches("[0-9]+-[A-Za-z0-9_-]+\\.apps\\.googleusercontent\\.com"))
+            return "GOOGLE_CONFIG_INVALID";
+        if (pending != null) return "GOOGLE_REQUEST_NOT_STARTED";
         final long attempt = ++generation;
         final CancellationSignal signal = new CancellationSignal();
         pending = signal;
         result = "";
-        final byte[] random = new byte[32];
-        new SecureRandom().nextBytes(random);
-        final String nonce = Base64.encodeToString(random, Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING);
-        activity.runOnUiThread(() -> requestGoogle(activity, clientId, nonce, signal, attempt, false));
-        return true;
+        try {
+            final byte[] random = new byte[32];
+            new SecureRandom().nextBytes(random);
+            final String nonce = Base64.encodeToString(random, Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING);
+            activity.runOnUiThread(() -> requestGoogle(activity, clientId, nonce, signal, attempt, false));
+            return "OK";
+        } catch (RuntimeException ignored) {
+            cancel();
+            return "GOOGLE_BRIDGE_CALL_FAILED";
+        }
     }
 
     private static synchronized boolean isActive(long attempt, CancellationSignal signal) {

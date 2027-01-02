@@ -62,8 +62,8 @@ static func store_token(token: String) -> bool:
 	var context:=_context()
 	if bridge==null or context==null or token.is_empty():
 		return false
-	var result:Variant=bridge.storeToken(context,token)
-	if _wrapper().get_exception()!=null or result!=true:
+	var result:Variant=bridge.storeTokenStatus(context,token)
+	if _wrapper().get_exception()!=null or not result is String or result!="ok":
 		return false
 	# Read-back catches missing/inaccessible Keystore or wrong bridge. Never
 	# report a token as saved simply because an API call was attempted.
@@ -82,10 +82,22 @@ static func begin_google(client_id:String) -> String:
 	var activity:=_activity()
 	if activity==null:
 		return "GOOGLE_ACTIVITY_UNAVAILABLE"
-	var ok:Variant=bridge.begin(activity,client_id)
-	if _wrapper().get_exception()!=null or not ok is bool:
+	return _begin_google_request(_wrapper(),bridge,activity,client_id)
+
+static func _begin_google_request(wrapper:Object,bridge:Object,activity:Object,client_id:String) -> String:
+	if wrapper==null or bridge==null:
+		return "GOOGLE_BRIDGE_UNAVAILABLE"
+	if activity==null:
+		return "GOOGLE_ACTIVITY_UNAVAILABLE"
+	# A Java boolean is JNI jboolean (uint8_t). Godot 4.8's wrapper
+	# assigns it directly to Variant, producing int, not bool.
+	# The native method now returns a String and distinguishes its outcomes.
+	var status:Variant=bridge.beginGoogleRequest(activity,client_id)
+	if wrapper.get_exception()!=null or not status is String:
 		return "GOOGLE_BRIDGE_CALL_FAILED"
-	return "OK" if ok else "GOOGLE_REQUEST_NOT_STARTED"
+	if status in ["OK","GOOGLE_ACTIVITY_UNAVAILABLE","GOOGLE_CONFIG_INVALID","GOOGLE_REQUEST_NOT_STARTED","GOOGLE_BRIDGE_CALL_FAILED"]:
+		return status
+	return "GOOGLE_BRIDGE_RESPONSE_INVALID"
 
 static func google_result() -> Dictionary:
 	var wrapper:=_wrapper()
