@@ -122,7 +122,7 @@ func _run()->void:
 				_inside(hero.close_button,root.get_visible_rect())
 				_inside(hero.help_button,root.get_visible_rect())
 				assert(hero.roster.get_child_count()==5 and hero.roster.get_child(4)==hero.collection and hero.collection is Label)
-				assert(hero.collection.text==("الرفاق\n1 من 4" if lang=="ar" else "Companions\n1 / 4"))
+				assert(hero.collection.text==("المملوك\n1 من 4" if lang=="ar" else "Owned\n1 / 4"))
 				assert(hero.collection.text_direction==(Control.TEXT_DIRECTION_RTL if lang=="ar" else Control.TEXT_DIRECTION_LTR))
 				assert(hero.roster.get_global_rect().encloses(hero.collection.get_global_rect()))
 				if hero.roster_scroll.size.x>=680:_inside(hero.collection,hero.roster_scroll.get_global_rect())
@@ -135,7 +135,23 @@ func _run()->void:
 				assert(hero.snapshot==fake)
 				if size==Vector2i(720,1600):_save_layout(hero,"hero-%d-%s"%[slot,lang])
 				cases+=1
-			hero.close()
+			if size==Vector2i(720,1600):
+				hero.trial_unlock_button.pressed.emit()
+				assert(hero.trial_claimed and hero.trial_unlock_button.disabled and not hero.trial_attack_button.disabled)
+				assert(hero.snapshot==fake and hero.collection.text==("المملوك\n1 من 4" if lang=="ar" else "Owned\n1 / 4"))
+				for i in range(1,4):
+					var card:Button=hero.roster.get_child(i)
+					assert(card.text.ends_with("\n"+("تجربة مجانية" if lang=="ar" else "Free practice")))
+				var unowned:Dictionary=fake.duplicate(true)
+				unowned.merge({"revision":0,"level":0,"recruitAvailable":true,"trainingDurationMs":0},true)
+				assert(H.valid_snapshot(unowned))
+				hero.snapshot=unowned.duplicate(true)
+				hero._choose_slot(0)
+				assert(hero.trial_claimed and hero.snapshot==unowned)
+				assert(hero.collection.text==("المملوك\n0 من 4" if lang=="ar" else "Owned\n0 / 4"))
+				hero.clear_session()
+			else:
+				hero.close()
 	assert(cases==64)
 	assert(R.panel_style()==R.panel_style())
 	assert(R.button_style(R.NORMAL)==R.button_style(R.NORMAL))
