@@ -57,6 +57,7 @@ var overview_enabled:=true
 var overview_active:=false
 var overview_buckets:Dictionary={}
 var overview_native_rows:Array[Dictionary]=[]
+var overview_native_stock:Array[Dictionary]=[]
 var overview_writes:=0
 var last_fov:=0.0
 
@@ -233,11 +234,14 @@ func _npc_visibility_changed(source:MeshInstance3D)->void:
 	# suppresses/reinserts its one camera instance, not a whole neighborhood.
 	if source.visible==bool(source.get_meta("npc_stock_render_visibility")):return
 	source.set_meta("npc_stock_render_visibility",source.visible)
+	# The near stream and overview buffers can both be resident. A
+	# rehearsal's stock visibility change must reach the overview buffer
+	# even when that buffer is currently hidden behind the near stream.
+	for row in rows:
+		if row.source!=source:continue
+		if row.has("overview_key"):_write_overview_bucket(overview_buckets[row.overview_key])
+		break
 	if overview_active:
-		for row in rows:
-			if row.source==source:
-				_write_overview_bucket(overview_buckets[row.overview_key])
-				break
 		_update_overview_npc_counts()
 	else:
 		sync_camera(true)
@@ -279,6 +283,7 @@ func invalidate()->void:
 		bucket.node.free()
 	overview_buckets.clear()
 	overview_native_rows.clear()
+	overview_native_stock.clear()
 	overview_active=false
 	dirty=true
 	active=false
@@ -315,7 +320,8 @@ func _prepare_overview()->void:
 		if row.end>0.0 and vertical_distance>row.end+row.end_margin:
 			continue
 		if row.end>0.0 or (row.begin>0.0 and vertical_distance<row.begin+row.begin_margin):
-			overview_native_rows.append(row)
+			if row.npc_stock:overview_native_stock.append(row)
+			else:overview_native_rows.append(row)
 			continue
 		var cell:=Vector2i(floori(row.center.x/OVERVIEW_CELL),floori(row.center.z/OVERVIEW_CELL))
 		var key:="%s:%s"%[row.key,str(cell)]
@@ -386,6 +392,10 @@ func _set_overview(value:bool)->void:
 		bucket.node.visible=value and bucket.active_count>0
 	for row in overview_native_rows:
 		row.source.visible=value
+	for row in overview_native_stock:
+		# Native range selection owns this exceptional stock mesh. Keep
+		# the original logical visibility under the rehearsal's control.
+		row.source.layers=int(row.source_layers) if value else 0
 	if value:
 		for holder in holders:
 			holder.holder.show()

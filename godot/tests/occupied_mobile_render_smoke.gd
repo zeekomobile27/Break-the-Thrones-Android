@@ -192,6 +192,38 @@ func _run()->void:
 	scene._sync_camera(1.0)
 	stream.sync_camera()
 	assert(not stream.overview_active and stream.update_count>update_count)
+	# Rehearsal swaps the home at close range, then the player may pan
+	# out while the damaged copy is shown. The resident overview buffer
+	# must not reintroduce the hidden original or lose its restoration.
+	npc.hide()
+	for cycle in 3:
+		for zoom in [186.0,175.0,168.0,166.0,184.0]:
+			scene.desired_distance=zoom
+			scene._sync_camera(1.0)
+			stream.sync_camera()
+			if stream.overview_active:assert(stream.npc_visible_stock_count==19)
+			assert(not npc.visible and npc.layers==0)
+	npc.show()
+	scene.desired_distance=260.0
+	scene._sync_camera(1.0)
+	stream.sync_camera()
+	assert(stream.overview_active and stream.npc_visible_stock_count==20 and npc.layers==0)
+	# A stock mesh with a range that may remain relevant in overview
+	# uses native range culling without acquiring a second render copy.
+	stream.invalidate()
+	var stock_layers:=npc.layers
+	npc.visibility_range_end=500.0
+	stream.sync_camera()
+	assert(stream.overview_active and npc.layers==stock_layers and npc.visible)
+	npc.hide()
+	assert(not npc.visible and npc.layers==stock_layers)
+	scene.desired_distance=166.0
+	scene._sync_camera(1.0)
+	stream.sync_camera()
+	assert(not stream.overview_active and not npc.visible and npc.layers==0)
+	stream.invalidate()
+	npc.visibility_range_end=0.0
+	npc.show()
 	print("OVERVIEW_IMMUTABLE 24 moving poses zero plot scans and zero reuploads; one sector write per NPC event")
 	# Check the detailed path's per-source math independently of the
 	# overview sector test above. Both modes are also rendered natively.
