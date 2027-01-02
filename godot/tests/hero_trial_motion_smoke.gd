@@ -114,6 +114,8 @@ func _running_stride_proof(a:Node3D)->void:
 	var lean_max:=-INF
 	var forward_tip:=INF
 	var forward_axis:=INF
+	var minimum_blade_elevation:=INF
+	var maximum_blade_elevation:=-INF
 	var blade_length_error:=0.0
 	var blade_length:=0.0
 	var anchor_error:=0.0
@@ -126,6 +128,9 @@ func _running_stride_proof(a:Node3D)->void:
 		var blade_vec:Vector3=a.to_local(a.blade_tip.global_position)-a.to_local(a.blade_start.global_position)
 		forward_tip=minf(forward_tip,a.to_local(a.blade_tip.global_position).z)
 		forward_axis=minf(forward_axis,blade_vec.normalized().z)
+		var elevation:=rad_to_deg(asin(clampf(blade_vec.normalized().y,-1.0,1.0)))
+		minimum_blade_elevation=minf(minimum_blade_elevation,elevation)
+		maximum_blade_elevation=maxf(maximum_blade_elevation,elevation)
 		if n==0:blade_length=blade_vec.length()
 		blade_length_error=maxf(blade_length_error,absf(blade_vec.length()-blade_length))
 		wrist_distance=a.skeleton.to_global(a._pos("wrist."+a.sword_side)).distance_to(a.blade_start.global_position)
@@ -166,9 +171,10 @@ func _running_stride_proof(a:Node3D)->void:
 	assert(ankle_peak>.26,"Running heel fails to recover in swing")
 	assert(arm_max-arm_min>(.12 if a.slot==3 else .29),"Running arms remain rigid")
 	assert(lean_min>6.0 and lean_max<20.0,"Runner must lean subtly forward, not stand rigid or fold over")
+	print("RUN_WEAPON slot=",a.slot," minimum point-forward=",forward_tip," minimum forward axis=",forward_axis," elevation change=",maximum_blade_elevation-minimum_blade_elevation," blade length error=",blade_length_error," grip error=",anchor_error)
 	assert(forward_tip>.25 and forward_axis>.30,"Running sword points behind the character or floats behind the arm")
+	assert(maximum_blade_elevation-minimum_blade_elevation>15.0,"Running sword remains rigid through the arm swing")
 	assert(blade_length_error<.003 and anchor_error<.003,"Running blade detached from the hand or changed length")
-	print("RUN_WEAPON slot=",a.slot," minimum point-forward=",forward_tip," minimum forward axis=",forward_axis," blade length error=",blade_length_error," grip error=",anchor_error)
 	# Neither boost level may cap cadence early or restart the gait phase.
 	a.set_motion("run",nominal)
 	_pose(a,"run",.31)
@@ -187,8 +193,7 @@ func _strike_power_proof(a:Node3D)->void:
 	assert(duration<=1.16 and duration>=1.05)
 	var previous:=Vector3.ZERO
 	var peak:=0.0
-	var rise:=0.0
-	var flight:=0.0
+	var simultaneous_lift:=0.0
 	var feet:Array[Vector3]=[]
 	var planted_error:=0.0
 	var keys:=["pelvis","spine","chest"]
@@ -220,22 +225,22 @@ func _strike_power_proof(a:Node3D)->void:
 				previous_joint[i]=q
 		if n>0:
 			var v:Vector3=(tip-previous)*96.0/duration
-			peak=maxf(peak,v.length());rise=maxf(rise,v.y)
+			peak=maxf(peak,v.length())
 		var lower_foot:=INF
 		for j in 2:
 			var ankle:Vector3=a._pos("foot."+["L","R"][j])
 			if n==0:feet.append(ankle)
 			lower_foot=minf(lower_foot,(ankle.y-feet[j].y)*a.rig_scale)
-			if phase<.20 or phase>.72:planted_error=maxf(planted_error,feet[j].distance_to(ankle)*a.rig_scale)
-		flight=maxf(flight,lower_foot)
+			planted_error=maxf(planted_error,feet[j].distance_to(ankle)*a.rig_scale)
+		simultaneous_lift=maxf(simultaneous_lift,lower_foot)
 		previous=tip
-	assert(peak>16.0 and peak<29.0 and rise>12.0,"Missing fast upward sword sweep")
-	assert(flight>.29 and flight<.42,"Both actual feet must leave ground visibly")
-	assert(planted_error<.012,"Strike feet do not return to the original grounded stance")
-	assert(joint_motion[0]>10.0 and joint_motion[1]>16.0 and joint_motion[2]>12.0 and torso_max-torso_min>22.0,"Strike body remains rigid instead of loading hips and spine")
-	assert(limb_step<8.0 and blade_error<.003,"Strike torso snaps or the blade loses grip")
 	print("STRIKE_ARTICULATION slot=",a.slot," pelvis/spine/chest local excursion=",joint_motion," torso flex range=",torso_max-torso_min," largest frame angle=",limb_step," grip length error=",blade_error)
-	print("JUMP_STRIKE slot=",a.slot," airborne feet=",flight," peak=",peak," upward=",rise," planted error=",planted_error)
+	print("GROUNDED_STRIKE slot=",a.slot," simultaneous lift=",simultaneous_lift," peak speed=",peak," stance drift=",planted_error)
+	assert(peak>3.5 and peak<29.0,"Missing a controlled, fast sword cut")
+	assert(simultaneous_lift<.018,"Both feet rose during a grounded strike")
+	assert(planted_error<.026,"Feet slide away from the stance during the strike")
+	assert(joint_motion[0]>10.0 and joint_motion[1]>9.0 and joint_motion[2]>8.0 and torso_max-torso_min>14.0,"Strike body remains rigid instead of loading hips and spine")
+	assert(limb_step<8.0 and blade_error<.003,"Strike torso snaps or the blade loses grip")
 
 # Test the actual AnimationPlayer cross-fade used by the route. A
 # requested phase offset must not immediately reposition the torso or
@@ -266,7 +271,7 @@ func _motion_blend_proof(a:Node3D)->void:
 			a.skeleton.force_update_all_bone_transforms()
 			await process_frame
 			step=maxf(step,tip.distance_to(a.blade_tip.global_position))
-		assert(step<.30,"Blade snaps during the actual cross-fade")
+		assert(step<.30,"Blade snaps during the actual cross-fade: %s to %s, %.3f m"%[pair[0],pair[1],step])
 		print("MOTION_BLEND slot=",a.slot," states=",pair," immediate zero snap; 10ms peak tip movement=",step)
 
 func _run()->void:
@@ -275,6 +280,7 @@ func _run()->void:
 	root.add_child(world)
 	var lines:Array[AABB]=[]
 	var total:=0
+	var render_only:=OS.get_environment("LOTV_HERO_MOTION_RENDER_ONLY")=="1"
 	for slot in 4:
 		var a=ACTOR.new()
 		world.add_child(a)
@@ -285,6 +291,7 @@ func _run()->void:
 		assert(a.blade_tip!=null and a.blade_start!=null)
 		a.animation_player.callback_mode_process=AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 		actors.append(a)
+		if render_only:continue
 		var min_grip:=1000000
 		var marker_max:=0.0
 		for state in ["idle","walk","run","duck","strike"]:
@@ -340,8 +347,8 @@ func _run()->void:
 				assert(gate_radius<.979,"Actual running geometry exceeds certified road turn radius")
 				print("RUN_GATE slot=",slot," full weighted vertices=",gate_count," minimum standing gate clearance=",gate_margin," radial=",gate_radius)
 			if state=="strike":
-				assert(tip_extent.size.y>1.65 and tip_extent.size.z>.68,"Sword did not actually sweep upward")
-				assert(tip_extent.end.z>1.05 and tip_extent.end.z<1.35,"Strike exceeded narrow line display distance")
+				assert(maxf(tip_extent.size.y,tip_extent.size.x)>.34,"Sword stays still during the cut")
+				assert(tip_extent.end.z>.65 and tip_extent.end.z<1.55,"Strike misses the engagement envelope")
 				lines.append(overall)
 				await _strike_power_proof(a)
 			print("HERO_MOTION ",slot," ",state," actual sampled bounds=",overall," stance_yerr=",stance_error," arch_margin=",arch_margin," radial=",radial," tip=",tip_extent)
@@ -365,10 +372,21 @@ func _run()->void:
 		a.set_process(false)
 		a.animation_player.callback_mode_process=AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 		print("HERO_SUPPORT ",slot," actual stance foot rise=",rise)
-	for i in 3:
-		var clearance:=1.35+lines[i+1].position.x-lines[i].end.x
-		assert(clearance>.055,"Adjacent strike envelopes overlap")
-		print("HERO_LINE clearance=",clearance)
+	if render_only:
+		assert(not folder.is_empty() and DisplayServer.get_name()!="headless")
+		await _native_review(world)
+		world.queue_free()
+		await process_frame
+		print("PASS HERO_MOTION_NATIVE reviewed run and grounded strike phase frames")
+		quit()
+		return
+	# House rehearsal sends the two outer lanes through the gate first.
+	# Verify both the palace order and the different actual yard order.
+	for order in [[0,1,2,3],[0,2,3,1]]:
+		for i in 3:
+			var clearance:=1.35+lines[order[i+1]].position.x-lines[order[i]].end.x
+			print("HERO_LINE order=",order," pair=",i," clearance=",clearance)
+			assert(clearance>.055,"Adjacent strike envelopes overlap")
 	print("PASS all four exact imported heroes, five skeletal clips, authored sword anchors, stance and gate proofs; weighted vertices sampled=",total)
 	if not folder.is_empty() and DisplayServer.get_name()!="headless":await _native_review(world)
 	world.queue_free()
@@ -401,7 +419,7 @@ func _native_review(world:Node3D)->void:
 	camera.look_at(Vector3(0,1.0,0))
 	camera.make_current()
 	DirAccess.make_dir_recursive_absolute(folder)
-	for info in [["run",.12],["run",.36],["duck",.15],["strike",.16],["strike",.29],["strike",.39],["strike",.48],["strike",.64],["strike",.76]]:
+	for info in [["run",.00],["run",.12],["run",.36],["run",.58],["run",.81],["duck",.15],["strike",.16],["strike",.27],["strike",.39],["strike",.48],["strike",.54],["strike",.67],["strike",.76],["strike",.90]]:
 		var state:String=info[0]
 		var phase:float=info[1]
 		for a in actors:
@@ -409,5 +427,5 @@ func _native_review(world:Node3D)->void:
 		await process_frame
 		await process_frame
 		await RenderingServer.frame_post_draw
-		var file:=folder.path_join("hero-line-%s-%02d.png"%[state,int(phase*100)])
+		var file:=folder.path_join("hero-line-%s-%02d.png"%[state,roundi(phase*100)])
 		assert(root.get_texture().get_image().save_png(file)==OK)

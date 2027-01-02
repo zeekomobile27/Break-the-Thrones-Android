@@ -1,10 +1,17 @@
 extends Node3D
 ## Mobile occupied villages retain exact logical plot trees, source meshes,
 ## materials, textures, UVs and imported 1-pixel LOD. Shared GPU draw buffers
-## submit only the actual camera-visible rigid sources, for every zoom.
+## use per-source native LOD near the ground and immutable spatial batches
+## at map scale. Godot culls the overview sectors as the camera moves.
 const MOBILE_CACHE=preload("res://scripts/strategy/mobile_render_cache.gd")
-const CAMERA_RECHECK:=.15
+const CAMERA_RECHECK:=.36
 const FRUSTUM_PAD:=CAMERA_RECHECK+.025
+const OVERVIEW_ENTER:=185.0
+const OVERVIEW_EXIT:=167.0
+const OVERVIEW_CELL:=80.0
+# Camera focus is grounded and its approved fixed pitch is .56 radians.
+# At the exit threshold, even the lowest camera is above these ranges.
+const OVERVIEW_MIN_EYE_Y:=88.0
 var host:Node3D
 var dirty:=true
 var groups:Dictionary={}
@@ -46,6 +53,12 @@ var patch_sources:Array[MeshInstance3D]=[]
 var patch_bounds:Array[AABB]=[]
 var patch_tool:SurfaceTool
 var patch_count:=0
+var overview_enabled:=true
+var overview_active:=false
+var overview_buckets:Dictionary={}
+var overview_native_rows:Array[Dictionary]=[]
+var overview_writes:=0
+var last_fov:=0.0
 
 func configure(village:Node3D)->void:
 	name="OccupiedPlotRenderStream"
@@ -133,11 +146,11 @@ func _include(source:GeometryInstance3D,plot_row:Dictionary,inverse:Transform3D,
 		bounds=_merge(bounds,transform*mesh_bounds)
 		local_bounds=_merge(local_bounds,local*mesh_bounds)
 	if transforms.is_empty():return
-	var key:="%s:%d:%d:%d:%.6f:%.6f:%s"%[mesh.get_instance_id(),source.cast_shadow,source.layers,source.gi_mode,source.lod_bias,source.extra_cull_margin,source.ignore_occlusion_culling]
+	var key:="%s:%d:%d:%d:%.6f:%.6f:%s:%s"%[mesh.get_instance_id(),source.cast_shadow,source.layers,source.gi_mode,source.lod_bias,source.extra_cull_margin,source.ignore_occlusion_culling,npc_stock]
 	if not groups.has(key):
 		groups[key]={"mesh":mesh,"shadow":source.cast_shadow,"layers":source.layers,"gi":source.gi_mode,
 			"lod_bias":source.lod_bias,"extra":source.extra_cull_margin,"ignore":source.ignore_occlusion_culling,
-			"capacity":0,"nodes":{},"selected":{},"signature":{},"lod_data":_native_lod_description(mesh)}
+			"nodes":{},"selected":{},"signature":{},"lod_data":_native_lod_description(mesh),"npc_stock":npc_stock}
 	var group:Dictionary=groups[key]
 	if not group.has("triangle_bands"):
 		# At a fixed imported threshold the entire surface-level triangle
@@ -147,7 +160,6 @@ func _include(source:GeometryInstance3D,plot_row:Dictionary,inverse:Transform3D,
 		for edge in group.lod_data.thresholds:totals.append(_triangles_uncached(group,edge))
 		group.triangle_bands=totals
 		group.surface_count=mesh.get_surface_count()
-	group.capacity+=transforms.size()
 	var scale_abs:=source.global_transform.basis.get_scale().abs()
 	var source_scale:=maxf(scale_abs.x,maxf(scale_abs.y,scale_abs.z))
 	var architecture:=false
@@ -221,7 +233,14 @@ func _npc_visibility_changed(source:MeshInstance3D)->void:
 	# suppresses/reinserts its one camera instance, not a whole neighborhood.
 	if source.visible==bool(source.get_meta("npc_stock_render_visibility")):return
 	source.set_meta("npc_stock_render_visibility",source.visible)
-	sync_camera(true)
+	if overview_active:
+		for row in rows:
+			if row.source==source:
+				_write_overview_bucket(overview_buckets[row.overview_key])
+				break
+		_update_overview_npc_counts()
+	else:
+		sync_camera(true)
 
 func invalidate()->void:
 	if dirty:return
@@ -256,6 +275,11 @@ func invalidate()->void:
 	npc_original_stock_draws=0
 	npc_batched_stock_draws=0
 	groups.clear()
+	for bucket in overview_buckets.values():
+		bucket.node.free()
+	overview_buckets.clear()
+	overview_native_rows.clear()
+	overview_active=false
 	dirty=true
 	active=false
 	source_count=0
@@ -269,6 +293,7 @@ func _rebuild()->void:
 	var inverse:=global_transform.affine_inverse()
 	for i in host.lots.size():_collect_plot(i,inverse)
 	_collect_npc_stock(inverse)
+	if overview_enabled:_prepare_overview()
 	if patch_tool!=null:
 		merged_patch=MeshInstance3D.new()
 		merged_patch.name="ExactMergedParcelGroundPatches"
@@ -280,6 +305,97 @@ func _rebuild()->void:
 	active=true
 	last_camera=null
 	last_rebuild_usec=Time.get_ticks_usec()-start
+
+# Far enough to cover a large part of the valley, a camera can spend an
+# entire drag in the same view tier. Keep GPU buffers resident per world
+# sector and let the native renderer perform each drag's frustum test.
+func _prepare_overview()->void:
+	for row in rows:
+		var vertical_distance:float=OVERVIEW_MIN_EYE_Y-row.center.y
+		if row.end>0.0 and vertical_distance>row.end+row.end_margin:
+			continue
+		if row.end>0.0 or (row.begin>0.0 and vertical_distance<row.begin+row.begin_margin):
+			overview_native_rows.append(row)
+			continue
+		var cell:=Vector2i(floori(row.center.x/OVERVIEW_CELL),floori(row.center.z/OVERVIEW_CELL))
+		var key:="%s:%s"%[row.key,str(cell)]
+		if not overview_buckets.has(key):
+			overview_buckets[key]={"rows":[],"count":0,"scale":0.0,"architecture":true,"node":null}
+		var bucket:Dictionary=overview_buckets[key]
+		bucket.rows.append(row)
+		bucket.count+=int(row.count)
+		bucket.scale=maxf(bucket.scale,row.effective_scale)
+		bucket.architecture=bucket.architecture and (row.architecture or row.npc_stock)
+		if row.npc_stock:row.overview_key=key
+	for bucket in overview_buckets.values():
+		var group:Dictionary=groups[bucket.rows[0].key]
+		var mm:=MultiMesh.new()
+		mm.transform_format=MultiMesh.TRANSFORM_3D
+		mm.mesh=group.mesh
+		mm.instance_count=bucket.count
+		var node:=MultiMeshInstance3D.new()
+		node.name="OverviewSector"
+		node.multimesh=mm
+		node.cast_shadow=group.shadow
+		node.layers=group.layers
+		node.gi_mode=group.gi
+		node.extra_cull_margin=group.extra
+		node.ignore_occlusion_culling=group.ignore
+		# Use native imported LOD per bounded sector. At map scale the
+		# rigid facade can use a coarser index tier with its original
+		# material, UVs and texels. Mutable and close art use their old tiers.
+		node.lod_bias=maxf(.001,float(bucket.scale)/(3.75 if bucket.architecture else 1.0))
+		node.hide()
+		add_child(node)
+		bucket.node=node
+		bucket.npc_stock=group.npc_stock
+		_write_overview_bucket(bucket)
+
+func _write_overview_bucket(bucket:Dictionary)->void:
+	var mm:MultiMesh=bucket.node.multimesh
+	var buffer:=PackedFloat32Array()
+	var bounds:=AABB()
+	var active_count:=0
+	for row in bucket.rows:
+		if row.npc_stock and not row.source.visible:continue
+		buffer.append_array(row.packed)
+		bounds=_merge(bounds,row.local_bounds)
+		active_count+=int(row.count)
+	buffer.resize(mm.instance_count*12)
+	mm.custom_aabb=bounds.grow(.005)
+	mm.buffer=buffer
+	mm.visible_instance_count=active_count
+	bucket.active_count=active_count
+	bucket.node.visible=overview_active and active_count>0
+	overview_writes+=1
+
+func _update_overview_npc_counts()->void:
+	npc_visible_stock_count=0
+	npc_original_stock_draws=0
+	npc_batched_stock_draws=0
+	for bucket in overview_buckets.values():
+		if not bucket.npc_stock or bucket.active_count==0:continue
+		var surface_count:int=bucket.node.multimesh.mesh.get_surface_count()
+		npc_visible_stock_count+=int(bucket.active_count)
+		npc_original_stock_draws+=int(bucket.active_count)*surface_count
+		npc_batched_stock_draws+=surface_count
+
+func _set_overview(value:bool)->void:
+	overview_active=value
+	for bucket in overview_buckets.values():
+		bucket.node.visible=value and bucket.active_count>0
+	for row in overview_native_rows:
+		row.source.visible=value
+	if value:
+		for holder in holders:
+			holder.holder.show()
+		for group in groups.values():
+			for node in group.nodes.values():node.hide()
+		_update_overview_npc_counts()
+	else:
+		# Close buffers remain allocated. The next precise sync restores
+		# batches whose membership survived the transition unchanged.
+		last_camera=null
 
 func _inside_frustum(box:AABB,planes:Array[Plane],extra:float=0.0)->bool:
 	var mid:=box.get_center()
@@ -386,9 +502,19 @@ func _write_transform(buffer:PackedFloat32Array,start:int,t:Transform3D)->void:
 	buffer[start+8]=t.basis.x.z;buffer[start+9]=t.basis.y.z;buffer[start+10]=t.basis.z.z;buffer[start+11]=t.origin.z
 
 func _submit(group:Dictionary,band:int,visible:Array)->void:
+	if group.signature.has(band):
+		var previous:Array=group.signature[band]
+		if previous.size()==visible.size():
+			var same:=true
+			for i in previous.size():
+				if previous[i]!=visible[i].index:
+					same=false
+					break
+			if same:
+				if not visible.is_empty():group.nodes[band].show()
+				return
 	var signature:Array[int]=[]
 	for row in visible:signature.append(row.index)
-	if group.signature.has(band) and group.signature[band]==signature:return
 	group.signature[band]=signature
 	if visible.is_empty():
 		if group.nodes.has(band):
@@ -446,12 +572,17 @@ func sync_camera(force:bool=false)->void:
 	if legacy_review or not is_instance_valid(host) or not is_instance_valid(host.camera) or not host.camera.current or not host.root_geometry.visible:return
 	if dirty:_rebuild()
 	var camera:Camera3D=host.camera
+	var threshold:=OVERVIEW_EXIT if overview_active else OVERVIEW_ENTER
+	var use_overview:bool=overview_enabled and host.distance>=threshold and camera.global_position.y>=OVERVIEW_MIN_EYE_Y
+	if use_overview!=overview_active:_set_overview(use_overview)
+	if overview_active:return
 	var pose:=camera.global_transform
 	var size:=host.get_viewport().get_visible_rect().size
-	if not force and camera==last_camera and last_size==size and last_pose.origin.distance_squared_to(pose.origin)<CAMERA_RECHECK*CAMERA_RECHECK and last_pose.basis.is_equal_approx(pose.basis):return
+	if not force and camera==last_camera and last_size==size and last_fov==camera.fov and last_pose.origin.distance_squared_to(pose.origin)<CAMERA_RECHECK*CAMERA_RECHECK and last_pose.basis.is_equal_approx(pose.basis):return
 	last_camera=camera
 	last_pose=pose
 	last_size=size
+	last_fov=camera.fov
 	update_count+=1
 	var planes:=camera.get_frustum()
 	var absolute:Array[Vector3]=[]
@@ -495,7 +626,7 @@ func sync_camera(force:bool=false)->void:
 			current_original_triangles+=_triangles(group,base_error)*int(row.count)
 			if not group.selected.has(band):group.selected[band]=[]
 			group.selected[band].append(row)
-			current_original_draws+=row.mesh.get_surface_count()
+			current_original_draws+=int(group.surface_count)
 			current_visible_instances+=int(row.count)
 			if npc_stock:
 				npc_visible_stock_count+=1
@@ -510,7 +641,7 @@ func sync_camera(force:bool=false)->void:
 			if not chosen.is_empty():
 				current_draw_groups+=1
 				current_batched_draws+=int(group.surface_count)
-				if chosen.any(func(row):return row.npc_stock):npc_batched_stock_draws+=int(group.surface_count)
+				if group.npc_stock:npc_batched_stock_draws+=int(group.surface_count)
 				_update_exact_lod(group,band,chosen,eye,pixel_scale)
 	if patch_count>0:
 		current_batched_draws+=1

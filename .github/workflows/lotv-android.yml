@@ -32,6 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -261,9 +262,20 @@ jobs:
           grep -q 'OCCUPIED_MOBILE_COMPARE close-100' "$RUNNER_TEMP/lotv-occupied-mobile-gl.log"
           grep -q 'OCCUPIED_MOBILE_COMPARE overview-100' "$RUNNER_TEMP/lotv-occupied-mobile-gl.log"
           for f in close-100-278 close-100-exact-stream overview-100-278 overview-100-exact-stream; do test -s "$LOTV_OCCUPIED_NATIVE_VISUAL/$f.png"; done
-          # The full real-input pan/zoom stress already ran headless above.
-          # Keep the native 15-pose immutable-buffer verification and two actual frames;
-          # do not repeat startup in a second llvmpipe process merely to wait on 40 frames.
+          # Same portrait scene and touch path with the previous exact-stream
+          # renderer and the new overview sectors, plus the real private court.
+          export LOTV_BASELINE_RENDERER="$RUNNER_TEMP/lotv-previous-occupied.gd"
+          LOTV_BASELINE_COMMIT="$(git rev-parse HEAD^)"
+          export LOTV_BASELINE_COMMIT
+          export LOTV_MAP_PAN_REVIEW_DIR="$LOTV_VISUAL_REVIEW_DIR/map-pan"
+          git show 'HEAD^:godot/scripts/strategy/occupied_plot_renderer.gd' > "$LOTV_BASELINE_RENDERER"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-map-pan-gl.log" timeout 480s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/map_pan_frame_review.gd
+          grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-map-pan-gl.log"
+          grep -q 'PASS MAP_PAN_FRAME_REVIEW' "$RUNNER_TEMP/lotv-map-pan-gl.log"
+          test -s "$LOTV_MAP_PAN_REVIEW_DIR/frame-metrics.json"
+          export LOTV_HERO_MOTION_VISUAL_DIR="$LOTV_VISUAL_REVIEW_DIR/hero-motion"
+          LOTV_HERO_MOTION_RENDER_ONLY=1 bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-hero-motion-frames-gl.log" timeout 150s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --resolution 720x1600 --script res://tests/hero_trial_motion_smoke.gd
+          grep -q 'PASS HERO_MOTION_NATIVE' "$RUNNER_TEMP/lotv-hero-motion-frames-gl.log"
           # Verify the shipped default renderer without forcing a command-line fallback.
           # The owner's Android handset cannot initialize Vulkan; genuine GL previews are required.
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-owner-hero-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/hero_showroom_owner_smoke.gd

@@ -17,6 +17,8 @@ var static_instance_count:=0
 var batches:Array[Dictionary]=[]
 var last_camera:Camera3D
 var last_position:=Vector3.INF
+var ranged_ceiling:=-INF
+var overview_ranges_settled:=false
 var draw_instances_saved:=0
 var surface_submissions_saved:=0
 
@@ -126,6 +128,10 @@ func _collect(scope:Node3D)->void:
 		if private_view_culling:mm.visible_instance_count=mm.instance_count
 		add_child(batch)
 		var ranged:=source.visibility_range_begin>0.0 or source.visibility_range_end>0.0
+		if ranged and not private_view_culling:
+			var max_range:=maxf(source.visibility_range_begin+source.visibility_range_begin_margin,source.visibility_range_end+source.visibility_range_end_margin)
+			for center in centers:
+				ranged_ceiling=maxf(ranged_ceiling,center.y+max_range)
 		batches.append({"node":batch,"sources":bucket.sources,"transforms":transforms,"centers":centers,"bounds":world_bounds,"casts":source.cast_shadow!=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,"begin":source.visibility_range_begin,"end":source.visibility_range_end,"begin_margin":source.visibility_range_begin_margin,"end_margin":source.visibility_range_end_margin,"ranged":ranged,"active":[]})
 		if private_view_culling and ranged:
 			# All near/medium/overview components belonging to precisely the
@@ -211,9 +217,15 @@ func sync_camera(force:bool=false,explicit_camera:Camera3D=null)->void:
 	var camera:=explicit_camera if is_instance_valid(explicit_camera) else get_viewport().get_camera_3d()
 	if not is_instance_valid(camera):return
 	var eye:=camera.global_position
-	if not force and camera==last_camera and last_position.distance_squared_to(eye)<UPDATE_DISTANCE*UPDATE_DISTANCE:return
+	var above_ranges:=eye.y>ranged_ceiling
+	if not force and camera==last_camera:
+		# Above every range sphere, horizontal pan cannot change any
+		# decoration's range membership. Native frustum culling continues.
+		if above_ranges and overview_ranges_settled:return
+		if above_ranges==overview_ranges_settled and last_position.distance_squared_to(eye)<UPDATE_DISTANCE*UPDATE_DISTANCE:return
 	last_camera=camera
 	last_position=eye
+	overview_ranges_settled=above_ranges
 	for row in batches:
 		if not row.ranged:continue
 		var selected:Array[int]=[]

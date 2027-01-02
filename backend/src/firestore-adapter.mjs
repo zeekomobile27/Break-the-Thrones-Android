@@ -2,7 +2,7 @@
 // No deployment config or writes are executed when importing this module.
 export function firestoreStore(db, serverTimestamp){
   return {
-    run: work => db.runTransaction(async transaction => {
+    run: (work,{readOnly=false}={}) => db.runTransaction(async transaction => {
       let writing=false;
       return work({
         read: async path => {
@@ -25,11 +25,17 @@ export function firestoreStore(db, serverTimestamp){
             return snapshot.exists?snapshot.data():null;
           });
         },
-        create: (path,data)=>{writing=true; transaction.create(db.doc(path),data);},
-        write: (path,data)=>{writing=true; transaction.set(db.doc(path),data);},
+        create: (path,data)=>{
+          if(readOnly) throw new Error('Cannot create in a read-only transaction');
+          writing=true;transaction.create(db.doc(path),data);
+        },
+        write: (path,data)=>{
+          if(readOnly) throw new Error('Cannot write in a read-only transaction');
+          writing=true;transaction.set(db.doc(path),data);
+        },
         serverTime: serverTimestamp
       });
-    })
+    },readOnly?{readOnly:true}:undefined)
   };
 }
 // Call only inside an authenticated callable route. Recheck disabled/deleted state,

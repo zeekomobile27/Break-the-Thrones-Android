@@ -95,6 +95,24 @@ test('Firestore adapter maps reverse batch result by path and rejects incomplete
  incomplete=true;await assert.rejects(store.run(tx=>tx.readMany(['players/a','villages/1'])),/Incomplete Firestore/);
  await assert.rejects(store.run(async tx=>{tx.write('players/a',{});return tx.readMany(['players/a','villages/1'])}),/all reads before writes/);
 });
+test('snapshot and enter probe release write contention, admission and mutations retain write transactions',async()=>{
+ const s=mockStore(),options=[];
+ const monitored={run(work,mode){options.push(mode);return s.run(work);}};
+ const fresh=await run(monitored,'user',{action:'enter'});
+ assert.deepEqual(fresh,{schemaVersion:2,needsName:true});
+ await enter(monitored,'user');
+ const snapshot=await run(monitored,'user',{action:'snapshot'},1);
+ const probe=await run(monitored,'user',{action:'enter'},2);
+ assert.deepEqual(snapshot.resources,probe.resources);
+ await run(monitored,'user',{action:'upgrade',requestId:'lock_mode_000001',expectedRevision:0},3);
+ assert.deepEqual(options.map(o=>o.readOnly),[true,false,true,true,false]);
+
+ let adapterMode;
+ const db={runTransaction:(work,mode)=>{adapterMode=mode;return work({});}};
+ const store=firestoreStore(db,()=>base);
+ await assert.rejects(store.run(async tx=>tx.write('players/a',{}),{readOnly:true}),/read-only/);
+ assert.deepEqual(adapterMode,{readOnly:true});
+});
 test('fresh Firebase Admin identity checked even for repeat auth, no cached auth',async()=>{
  let calls=0,disabled=false;
  const auth={getUser:async()=>{calls++;return {disabled,emailVerified:true,tokensValidAfterTime:'2020-01-01T00:00:00Z'}}};

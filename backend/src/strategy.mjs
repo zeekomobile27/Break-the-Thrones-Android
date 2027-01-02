@@ -163,6 +163,9 @@ function mutate(p,raw,nowMs){
 export async function strategyAction(store,uid,request,{now=Date.now}={}){
  validUid(uid);const raw=validateRequest(request),nowMs=productionClock(now());
  const hints=routeHints(store),hint=hintedOrdinal(hints,uid,nowMs);
+ // A snapshot and the first-stage enter probe can only read. Use a
+ // current consistent Firestore snapshot without acquiring write locks.
+ const readOnly=raw.action==='snapshot'||(raw.action==='enter'&&raw.name==null&&raw.autoName!==true);
  let confirmedOrdinal=null;
  const responseData=await store.run(async tx=>{
   confirmedOrdinal=null; // reset per transaction attempt; only remember after commit
@@ -225,7 +228,7 @@ export async function strategyAction(store,uid,request,{now=Date.now}={}){
   if(!alloc)tx.create(REG,na);else if(alloc.openVillage!==na.openVillage)tx.write(REG,na);
   confirmedOrdinal=ordinal;
   return response(player,updated,nowMs);
- });
+ },{readOnly});
  rememberOrdinal(hints,uid,confirmedOrdinal,nowMs);
  return responseData;
 }

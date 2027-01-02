@@ -157,26 +157,22 @@ func _gait(state:String,phase:float)->void:
 	if state=="run":
 		_run_gait(phase)
 		return
-	var running:=state=="run"
 	var ducking:=state=="duck"
-	var stride:=.571392 if ducking else (.70176 if running else .705)
-	var lift:=.067 if ducking else (.225 if running else .075)
-	var stance:=.64 if ducking else (.43 if running else .60)
-	var baseline_y:=.27 if ducking else (.135 if running else .085)
+	var stride:=.571392 if ducking else .705
+	var lift:=.067 if ducking else .075
+	var stance:=.64 if ducking else .60
+	var baseline_y:=.27 if ducking else .085
 	if ducking and slot==0:baseline_y=.24
-	var bounce:float=.035*cos((phase-.20)*TAU*2.0) if running else .012*cos(phase*TAU*2.0)
+	var bounce:float=.012*cos(phase*TAU*2.0)
 	var pelvis:=_pos("pelvis")
 	var lateral:=Vector3.UP.cross(forward).normalized()
-	var sway:=lateral*(.009*sin(phase*TAU))/rig_scale if running else Vector3.ZERO
-	_shift_global("pelvis",Vector3(0,hip_y-(baseline_y+bounce)/rig_scale-pelvis.y,0)+sway)
-	if running:
-		_global_add("pelvis",Vector3.UP,sin(phase*TAU)*deg_to_rad(4.5))
-	_global_add("spine",lateral,deg_to_rad(33.0 if ducking else (15.0 if running else 3.5)))
-	_global_add("chest",lateral,deg_to_rad(12.0 if ducking else (4.0 if running else 1.5)))
+	_shift_global("pelvis",Vector3(0,hip_y-(baseline_y+bounce)/rig_scale-pelvis.y,0))
+	_global_add("spine",lateral,deg_to_rad(33.0 if ducking else 3.5))
+	_global_add("chest",lateral,deg_to_rad(12.0 if ducking else 1.5))
 	if ducking:
 		_global_add("head",lateral,deg_to_rad(-15.0))
 	else:
-		_global_add("chest",Vector3.UP,sin(phase*TAU)*deg_to_rad(8.0 if running else 3.0))
+		_global_add("chest",Vector3.UP,sin(phase*TAU)*deg_to_rad(3.0))
 	for j in 2:
 		var side:String=["L","R"][j]
 		var u:=fposmod(phase+float(j)*.5,1.0)
@@ -192,7 +188,7 @@ func _gait(state:String,phase:float)->void:
 			pitch=sin(swing*TAU)*deg_to_rad(10.0)
 		# The wolf source boot vertices have small residual pelvis weights.
 		# Calibrate the actual rendered sole, not the nominal ankle origin.
-		var sole:float=(.046 if ducking else (.019 if running else .015)) if slot==2 else 0.0
+		var sole:float=(.046 if ducking else .015) if slot==2 else 0.0
 		var target:Vector3=feet[j]+(forward*z+Vector3.UP*(y+sole))/rig_scale
 		_two_segment("thigh."+side,"shin."+side,"foot."+side,target,forward)
 		_set_global_rotation("foot."+side,Quaternion(lateral,pitch)*feet_basis[j])
@@ -206,22 +202,6 @@ func _gait(state:String,phase:float)->void:
 		var t:Vector3=s+(away*.13+forward*.25-Vector3.UP*.21)/rig_scale
 		_two_segment(weapon_upper,weapon_lower,weapon_wrist,t,away+Vector3.DOWN*.55)
 		_aim_blade((forward*.98+Vector3.UP*.13).normalized(),1.0)
-	elif running:
-		var swing:=sin(phase*TAU+(PI if sword_side=="L" else 0.0))
-		# Carry the sword close and angled upward/back instead of poking
-		# a blade more than a metre into every turn. Elbows pump naturally
-		# out of phase with the leading knee; shield bearers brace their arm.
-		var t:Vector3=s+(away*.19+forward*(.075+.125*swing)-Vector3.UP*(.28+.04*swing))/rig_scale
-		_two_segment(weapon_upper,weapon_lower,weapon_wrist,t,away+Vector3.DOWN*.65)
-		_aim_blade((forward*-.38+Vector3.UP*.91+away*.12).normalized(),1.0)
-		var other:="R" if sword_side=="L" else "L"
-		var other_upper:="upperarm."+other
-		var shoulder:=_pos(other_upper)
-		var outward:=Vector3(signf(shoulder.x),0,0)
-		var counter:=-swing
-		var swing_amount:=.075 if slot==3 else .19
-		var target:Vector3=shoulder+(outward*.075+forward*(.12+swing_amount*counter)-Vector3.UP*(.265-.035*counter))/rig_scale
-		_two_segment(other_upper,"forearm."+other,"wrist."+other,target,outward+Vector3.DOWN*.71)
 	else:
 		# The holding hand remains driven by the original authored animation.
 		# A light forward blade correction prevents ground dragging.
@@ -313,13 +293,15 @@ func _run_gait(phase:float)->void:
 	# Opposing arm/leg phase: the leading left foot means right arm
 	# forward. Both hands no longer point forward for the full cycle.
 	var swing:=cos(angle)*(1.0 if sword_side=="R" else -1.0)
-	# A low forward carry follows the wrist and forearm, never the
-	# reverse-pointing blade that appeared to float over the back.
-	var hand_target:Vector3=s+(away*(.055 if slot==2 else .11)+forward*((.065 if slot==2 else .105)+.105*swing)-Vector3.UP*(.29-.042*swing))/rig_scale
+	# The elbow leads the arm swing. The point trails down on the forward
+	# stroke and rolls up on recovery. Keeping extension on recovery also
+	# leaves clearance when the hand leads through a narrow arch.
+	var hand_target:=s+(away*(.07 if slot==2 else .105)+forward*(.075+.115*swing)-Vector3.UP*(.27-.055*swing))/rig_scale
 	_two_segment(weapon_upper,weapon_lower,weapon_wrist,hand_target,away+Vector3.DOWN*.55-forward*.30)
-	# Keep the point in front, downward and away from the body.
-	# A shallow lift at the forward arm stroke keeps the tip clear.
-	_aim_blade((forward*((.49 if slot==2 else .56)+.04*swing)-Vector3.UP*(.81-.04*swing)+away*(.025 if slot==2 else .06)).normalized(),1.0)
+	var recovery:=.5-.5*swing
+	var blade_forward:=lerpf(.48,.69 if slot==2 else .73,recovery)
+	var blade_drop:=lerpf(.87,.65,recovery)
+	_guide_blade((forward*blade_forward-Vector3.UP*blade_drop+away*lerpf(.07,.14,recovery)).normalized())
 	var other:="R" if sword_side=="L" else "L"
 	var sh:=_pos("upperarm."+other)
 	var outward:=Vector3(signf(sh.x),0,0)
@@ -349,115 +331,120 @@ func _stroke_curve(times:Array[float],values:Array[float],i:int,t:float)->float:
 	var u3:=u2*u
 	return (2.0*u3-3.0*u2+1.0)*values[i]+(u3-2.0*u2+u)*h*v0+(-2.0*u3+3.0*u2)*values[i+1]+(u3-u2)*h*v1
 
-# A visibly airborne rising slash: compress the knees, push off with
-# both planted feet, sweep low-to-high while airborne, then absorb the
-# landing. All skeletal root/pelvis keys are baked into the reusable clip;
-# the scene node itself never teleports. Shorter outer-lane jumps retain
-# the authored clearance beneath the two shaded roofs.
-func _strike(phase:float)->void:
-	var cuts:Array[float]=[0.0,.16,.29,.39,.48,.66,.82,1.0]
-	var wrist_y:Array[float]=[-.27,-.40,-.35,-.17,.18,.10,-.30,-.27]
-	var wrist_z:Array[float]=[.15,.03,.20,.36,.18,.08,.21,.15]
-	var blade_y:Array[float]=[.15,-.56,-.75,-.04,.97,.93,.17,.15]
-	var blade_z:Array[float]=[.96,.83,.66,1.0,.22,.36,.92,.96]
-	if _yard_strike:
-		cuts=[0.0,.19,.30,.385,.46,.64,.82,1.0]
-		wrist_y=[-.30,-.39,-.34,-.27,-.24,-.31,-.33,-.30]
-		wrist_z=[.13,.05,.23,.33,.34,.23,.16,.13]
-		blade_y=[.06,-.47,-.83,-.08,.45,.25,.05,.06]
-		blade_z=[.99,.88,.56,.99,.89,.97,.99,.99]
-	var segment:=0
-	while segment<cuts.size()-2 and phase>cuts[segment+1]:segment+=1
+# Offset from shoulder (outward, up, forward) and blade directions for each
+# character. The flame wielder cuts up, the crowned fighter cuts down, the
+# wolf drives a short diagonal through the target, and the knight sweeps
+# across from behind the shield. The two awning lanes use a lower guard.
+const STRIKE_TIMES:Array[float]=[0.0,.19,.29,.40,.50,.65,.83,1.0]
+const STRIKE_REACH:Array[float]=[.15,.045,.17,.34,.35,.24,.16,.15]
+const STRIKE_HAND_HEIGHTS=[
+	[-.27,-.39,-.35,-.24,-.13,-.16,-.26,-.27],
+	[-.27,.08,.10,-.07,-.26,-.34,-.28,-.27],
+	[-.28,-.28,-.23,-.17,-.22,-.29,-.28,-.28],
+	[-.25,-.18,-.15,-.16,-.20,-.24,-.27,-.25],
+]
+const STRIKE_BLADE_HEIGHTS=[
+	[.06,-.49,-.67,-.08,.65,.35,.12,.06],
+	[.10,.61,.69,.22,-.56,-.34,.04,.10],
+	[.03,.36,.44,.10,-.42,-.24,.05,.03],
+	[.09,.13,.17,.16,-.05,-.15,.03,.09],
+]
+const STRIKE_BLADE_SIDE=[
+	[.13,.29,.27,.16,.06,.07,.13,.13],
+	[.13,.21,.18,.09,-.10,-.13,.08,.13],
+	[.10,.13,.10,.055,.04,.065,.085,.10],
+	[.13,.37,.36,.16,-.30,-.37,.06,.13],
+]
+const AWNING_HAND:Array[float]=[-.30,-.35,-.34,-.27,-.23,-.29,-.31,-.30]
+const AWNING_BLADE:Array[float]=[.04,-.24,-.44,-.10,.27,.21,.07,.04]
+const AWNING_CUT:Array[float]=[.01,.22,.18,.03,-.24,-.26,.06,.01]
 
-	var takeoff:=.25
-	var land:=.64
-	var air:=clampf(inverse_lerp(takeoff,land,phase),0.0,1.0)
-	var airborne:=phase>takeoff and phase<land
-	var jump:float=(.175 if _yard_strike else .30)*4.0*air*(1.0-air)
-	var tuck:float=(.036 if _yard_strike else .065)*sin(PI*air)
-	var compress:=smoothstep(.0,.17,phase)*(1.0-smoothstep(.17,takeoff,phase))
-	var absorb:=smoothstep(.64,.72,phase)*(1.0-smoothstep(.72,.89,phase))
-	var thrust:=smoothstep(.25,.46,phase)*(1.0-smoothstep(.54,.78,phase))
-	var rest_drop:float=(.19 if slot==0 else .13) if _yard_strike else .055
-	# The left outer station sits below the measured low awning: tuck the
-	# body and arc slightly backwards in flight, maintaining a clean blade
-	# swing and returning both feet to the exact line on landing.
-	var roof_tuck:=.17*sin(PI*air) if _yard_strike and slot==0 else 0.0
-	var roof_retreat:=.18*sin(PI*air) if _yard_strike and slot==0 else 0.0
+func _strike(phase:float)->void:
+	var segment:=0
+	while segment<STRIKE_TIMES.size()-2 and phase>STRIKE_TIMES[segment+1]:segment+=1
+	var load_weight:=smoothstep(0.0,.21,phase)*(1.0-smoothstep(.23,.40,phase))
+	var drive:=smoothstep(.23,.42,phase)*(1.0-smoothstep(.53,.79,phase))
+	var follow:=smoothstep(.39,.57,phase)*(1.0-smoothstep(.65,.89,phase))
 	var lateral:=Vector3.UP.cross(forward).normalized()
-	var side_sign:=signf(_pos("upperarm."+sword_side).x)
-	# The strike starts in the hips, not in a rigid torso. Load the rear
-	# leg with a small hip shift and winding shoulders, drive the pelvis
-	# before the blade accelerates, then uncurl the lower back and rotate
-	# across the target. On landing the knees and torso absorb together.
-	# Bounded outer-lane articulation respects the overhead canopy.
-	var windup:=smoothstep(0.0,.15,phase)*(1.0-smoothstep(.20,.37,phase))
-	var release:=smoothstep(.23,.47,phase)*(1.0-smoothstep(.56,.78,phase))
-	var follow:=smoothstep(.43,.60,phase)*(1.0-smoothstep(.67,.88,phase))
-	var hip_turn:=side_sign*deg_to_rad((-8.0 if _yard_strike else -12.0)*windup+(8.0 if _yard_strike else 15.0)*release)
-	var chest_turn:=side_sign*deg_to_rad((9.0 if _yard_strike else 19.0)*windup-(11.0 if _yard_strike else 24.0)*release-(3.0 if _yard_strike else 7.0)*follow)
-	var pelvis_pitch:=deg_to_rad(7.0*compress-5.0*release+8.0*absorb)
-	var lumbar_pitch:=deg_to_rad(8.0+17.0*compress-11.0*release+13.0*absorb)
-	var thorax_pitch:=deg_to_rad(7.0*windup-6.0*release+5.0*follow+6.0*absorb)
-	_shift_global("pelvis",(forward*(.043*thrust-.038*compress-roof_retreat)+Vector3(side_sign,0,0)*(.024*windup-.022*release)+Vector3.UP*(jump-rest_drop-.13*compress-.15*absorb-roof_tuck))/rig_scale)
-	_global_add("pelvis",lateral,pelvis_pitch)
-	_global_add("pelvis",Vector3.UP,hip_turn)
-	_global_add("spine",lateral,lumbar_pitch)
-	_global_add("spine",Vector3.UP,chest_turn*.42)
-	_global_add("chest",lateral,thorax_pitch)
-	_global_add("chest",Vector3.UP,chest_turn*.58)
-	_global_add("chest",forward,side_sign*deg_to_rad(5.0*windup-7.0*release+4.0*follow))
-	# Keep the gaze following the opponent rather than tilting with every
-	# moving parent; the neck absorbs only part of the spine rotation.
-	_global_add("head",lateral,deg_to_rad(-4.0-12.0*compress+8.0*release-8.0*absorb))
-	_global_add("head",Vector3.UP,-(hip_turn+chest_turn)*.58)
-	for j in 2:
-		var side:String=["L","R"][j]
-		var stagger:float=.10 if side!=sword_side else -.10
-		var sole:=.016 if slot==2 else 0.0
-		var foot_y:=jump+tuck*(1.0 if side!=sword_side else .65)
-		var foot_z:=stagger+(.045 if side!=sword_side else -.04)*sin(PI*air)-roof_retreat
-		var target:Vector3=feet[j]+(forward*foot_z+Vector3.UP*(sole+foot_y))/rig_scale
-		_two_segment("thigh."+side,"shin."+side,"foot."+side,target,forward)
-		var pitch:=deg_to_rad(12.0*sin(PI*air) if airborne else 0.0)
-		_set_global_rotation("foot."+side,Quaternion(lateral,pitch)*feet_basis[j])
 	var upper:="upperarm."+sword_side
 	var lower:="forearm."+sword_side
 	var wrist:="wrist."+sword_side
-	var shoulder:=_pos(upper)
+	var side_sign:=signf(_pos(upper).x)
 	var away:=Vector3(side_sign,0,0)
-	var aim_y:=_stroke_curve(cuts,wrist_y,segment,phase)
-	# Keep the wolf's heavier sword/arm below the measured home canopy.
-	if slot==2:aim_y-=.10*release
-	var aim_z:=_stroke_curve(cuts,wrist_z,segment,phase)
-	aim_z+=float([-.075,.045,-.135,-.040][slot])*thrust
-	if slot==2:aim_z-=.025*release
-	if slot==1 and not _yard_strike:aim_z+=.07*smoothstep(.27,.36,phase)*(1.0-smoothstep(.40,.47,phase))
-	var reach_x:float=(.065 if _yard_strike else (.06 if slot==2 else .14))+(.04 if _yard_strike or slot==2 else .08)*windup-(.025 if _yard_strike else .06)*release
-	var target:Vector3=shoulder+(away*reach_x+Vector3.UP*aim_y+forward*aim_z)/rig_scale
-	_two_segment(upper,lower,wrist,target,away+Vector3.DOWN*(.55-.20*release)-forward*.22*windup)
-	var b_y:=_stroke_curve(cuts,blade_y,segment,phase)
-	var b_z:=_stroke_curve(cuts,blade_z,segment,phase)
-	var blade_lateral:float=(.012 if _yard_strike else (-.025 if slot==2 else .025))+(.025 if _yard_strike or slot==2 else .08)*windup-(.015 if _yard_strike else .05)*release
-	_aim_blade((forward*b_z+Vector3.UP*b_y+away*blade_lateral).normalized(),1.0)
+	var hip_turn:=side_sign*deg_to_rad(-10.0*load_weight+14.0*drive+5.0*follow)
+	var chest_turn:=side_sign*deg_to_rad(15.0*load_weight-20.0*drive-8.0*follow)
+	var stance_drop:=.19 if _yard_strike and slot==0 else (.115 if _yard_strike else .065)
+	# Shift from the rear leg over the lead leg before the blade accelerates.
+	# Both ankles stay on their support points throughout the strike.
+	_shift_global("pelvis",(forward*(-.075*load_weight+.105*drive+.028*follow)+away*(.036*load_weight-.029*drive)-Vector3.UP*(stance_drop+.085*load_weight+.05*follow))/rig_scale)
+	_global_add("pelvis",lateral,deg_to_rad(5.0*load_weight+7.0*drive))
+	_global_add("pelvis",Vector3.UP,hip_turn)
+	_global_add("spine",lateral,deg_to_rad(7.0+(20.0 if slot==2 else 17.0)*load_weight+9.0*follow-9.0*drive))
+	_global_add("spine",Vector3.UP,chest_turn*.40)
+	_global_add("chest",lateral,deg_to_rad(8.0*load_weight-8.0*drive+10.0*follow))
+	_global_add("chest",Vector3.UP,chest_turn*.60)
+	_global_add("chest",forward,side_sign*deg_to_rad(7.0*load_weight-8.0*drive+5.0*follow))
+	_global_add("head",lateral,deg_to_rad(-4.0-8.0*load_weight-7.0*follow+4.0*drive))
+	_global_add("head",Vector3.UP,-(hip_turn+chest_turn)*.58)
+	for j in 2:
+		var side:String="L" if j==0 else "R"
+		var lead:=side!=sword_side
+		var stagger:=.115 if lead else -.145
+		var sole:=.019 if slot==2 else .0
+		var foot_target:=feet[j]+(forward*stagger+Vector3.UP*sole)/rig_scale
+		_two_segment("thigh."+side,"shin."+side,"foot."+side,foot_target,forward)
+		var pivot:=Quaternion(Vector3.UP,side_sign*deg_to_rad((2.0 if lead else 10.0)*drive))
+		_set_global_rotation("foot."+side,pivot*feet_basis[j])
+
+	var hand_keys:Array[float]=Array(STRIKE_HAND_HEIGHTS[slot],TYPE_FLOAT,&"",null)
+	var blade_keys:Array[float]=Array(STRIKE_BLADE_HEIGHTS[slot],TYPE_FLOAT,&"",null)
+	var side_keys:Array[float]=Array(STRIKE_BLADE_SIDE[slot],TYPE_FLOAT,&"",null)
+	if _yard_strike:
+		hand_keys=AWNING_HAND
+		blade_keys=AWNING_CUT if slot==1 else AWNING_BLADE
+	var hand_y:=_stroke_curve(STRIKE_TIMES,hand_keys,segment,phase)
+	var hand_z:=_stroke_curve(STRIKE_TIMES,STRIKE_REACH,segment,phase)
+	if slot==2:hand_z-=.04*drive
+	var arm_width:float=[.15,.12,.065,.12][slot]
+	if _yard_strike:arm_width=minf(arm_width,.09)
+	var reach_x:=arm_width+(.045 if slot==2 else .07)*load_weight-.05*drive
+	var shoulder:=_pos(upper)
+	var target:=shoulder+(away*reach_x+Vector3.UP*hand_y+forward*hand_z)/rig_scale
+	_two_segment(upper,lower,wrist,target,away+Vector3.DOWN*.48-forward*.38*load_weight)
+	var blade_y:=_stroke_curve(STRIKE_TIMES,blade_keys,segment,phase)
+	var blade_side:=_stroke_curve(STRIKE_TIMES,side_keys,segment,phase)
+	_guide_blade((forward*(1.0-.60*absf(blade_y)) + Vector3.UP*blade_y + away*blade_side).normalized())
+
 	var other:="R" if sword_side=="L" else "L"
-	var sh:=_pos("upperarm."+other)
-	var os:=Vector3(signf(sh.x),0,0)
-	# Pull the free hand back as the sword rises, and brace the shield.
-	var off:=.17 if slot==3 else .09
-	var brace:float=.045 if slot==3 else .10
-	_two_segment("upperarm."+other,"forearm."+other,"wrist."+other,sh+(os*(.12+.04*windup)+forward*(off+brace*windup-.12*release)-Vector3.UP*(.30-.045*thrust-.045*windup))/rig_scale,os+Vector3.DOWN*.20)
+	var off_upper:="upperarm."+other
+	var sh:=_pos(off_upper)
+	var outward:=Vector3(signf(sh.x),0,0)
+	var brace:=.17 if slot==3 else .07
+	var shield_width:=.08+.035*load_weight if slot==3 else .11+.05*load_weight
+	var off_target:=sh+(outward*shield_width+forward*(brace+.10*load_weight-.10*drive)-Vector3.UP*(.29-.04*drive))/rig_scale
+	_two_segment(off_upper,"forearm."+other,"wrist."+other,off_target,outward+Vector3.DOWN*.30)
 	if slot==0:_curl_first_grip()
 
-# Stop only on a planted portion of the cycle, so a returning runner
-# never pops down out of the air. The rehearsal controller waits until
-# every actor has finished its current airborne slash.
+# Allow the current cut to finish before starting the return march.
 func finish_strike_when_grounded()->bool:
 	if active_motion!="strike":return true
 	var phase:float=fposmod(animation_player.current_animation_position/maxf(animation_player.current_animation_length,.001),1.0)
-	if phase>.20 and phase<.71:return false
+	if phase>.19 and phase<.76:return false
 	set_motion("idle",0.0)
 	return true
+
+func _guide_blade(target:Vector3)->void:
+	var wrist:="wrist."+sword_side
+	var forearm:="forearm."+sword_side
+	var axis:=(_pos(wrist)-_pos(forearm)).normalized()
+	var blade:=_rot(wrist)*sword_axis_local
+	# The projected cross product stays continuous at 180 degrees and
+	# naturally fades the correction if blade and forearm nearly align.
+	var twist:=deg_to_rad(52.0)*axis.dot(blade.cross(target))
+	_global_add(forearm,axis,twist)
+	# The sword stays on the existing wrist binding. Upper/lower arm
+	# positions are solved first, and forearm rotation supplies axial roll.
+	_aim_blade(target,1.0)
 
 func _aim_blade(target:Vector3,weight:float)->void:
 	var wrist:="wrist."+sword_side
@@ -621,10 +608,14 @@ func set_motion(state:String,speed:float=1.0)->void:
 	var new_speed:=clampf(speed/float(SPORTS[state]),.05 if state=="run" else .63,1.75 if state=="run" else 1.40) if SPORTS.has(state) else 1.0
 	animation_player.speed_scale=new_speed
 	if state==active_motion:return
+	var previous:=active_motion
 	active_motion=state
 	_ground_adjust=[0.0,0.0]
-	animation_player.play("trial/"+state,.12)
-	if state=="strike":animation_player.seek(float(slot)*.079,true)
+	# The stride carries the weapon lower than the raised idle guard.
+	# Give that change of grip time to pass through the elbows and hands.
+	var blend_time:=.20 if state=="run" and previous=="idle" else .14
+	animation_player.play("trial/"+state,blend_time)
+	if state=="strike":animation_player.seek(float(slot)*.028,true)
 	elif state=="run":animation_player.seek(float(slot)*float(CLIP_LENGTH["run"])*.17,true)
 
 func get_motion()->String:

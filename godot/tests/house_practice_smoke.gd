@@ -235,11 +235,10 @@ func _run()->void:
 			lifted[j]=maxf(lifted[j],minf(left,right))
 		trial._process(.1)
 	assert(trial.phase=="strike" and trial.damage_fx.crack_material.get_shader_parameter("crack_progress")>.5)
-	assert(lifted[0]>.15 and lifted[1]>.15 and lifted[2]>.27 and lifted[3]>.27,"House rehearsal lacked real airborne feet")
-	print("HOUSE_JUMP actual airborne feet=",lifted)
+	assert(lifted.all(func(height):return height<.040),"Rehearsal lifted both feet off the ground")
+	print("HOUSE_STRIKE maximum simultaneous ankle lift=",lifted)
 	if DisplayServer.get_name()!="headless" and not OS.get_environment("LOTV_HOUSE_PRACTICE_VISUAL").is_empty():
-		# The native review must capture the real airborne pose rather
-		# than an arbitrary grounded frame of the same rehearsal.
+		# Show the planted cutting phase with its weight over the lead foot.
 		for j in trial.actors.size():
 			var a:Node3D=trial.actors[j]
 			a.animation_player.seek(a.animation_player.current_animation_length*(.38+.015*j),true)

@@ -164,6 +164,39 @@ func _run()->void:
 	var stream:Node3D=scene.occupied_plot_renderer
 	assert(stream.active and stream.holders.size()==100 and stream.groups.size()<30)
 	assert(stream.npc_stock_count==20 and stream.npc_holders.size()==20)
+	scene.desired_focus=Vector3.ZERO
+	scene.desired_distance=260.0
+	scene._sync_camera(1.0)
+	stream.sync_camera()
+	assert(stream.overview_active and not stream.overview_buckets.is_empty())
+	var update_count:int=stream.update_count
+	var overview_writes:int=stream.overview_writes
+	var original_position:Vector3=scene.camera.global_position
+	for i in 24:
+		scene._pan(Vector2(18.0 if i<12 else -18.0,5.0))
+		scene._sync_camera(1.0)
+		stream.sync_camera()
+		assert(stream.overview_active)
+	assert(scene.camera.global_position.distance_to(original_position)>3.0)
+	assert(stream.update_count==update_count and stream.overview_writes==overview_writes)
+	var npc:=scene.npc_homes[3].find_child("ReferenceHome1",true,false) as MeshInstance3D
+	npc.hide()
+	assert(stream.npc_visible_stock_count==19 and stream.overview_writes==overview_writes+1)
+	npc.show()
+	assert(stream.npc_visible_stock_count==20 and stream.overview_writes==overview_writes+2)
+	scene.desired_distance=175.0
+	scene._sync_camera(1.0)
+	stream.sync_camera()
+	assert(stream.overview_active)
+	scene.desired_distance=160.0
+	scene._sync_camera(1.0)
+	stream.sync_camera()
+	assert(not stream.overview_active and stream.update_count>update_count)
+	print("OVERVIEW_IMMUTABLE 24 moving poses zero plot scans and zero reuploads; one sector write per NPC event")
+	# Check the detailed path's per-source math independently of the
+	# overview sector test above. Both modes are also rendered natively.
+	stream.overview_enabled=false
+	stream.invalidate()
 	# The camera overview covers all original stock architecture. Test the
 	# real house-practice visibility protocol on the actual source mesh,
 	# without moving the camera or changing any account/receipt.
@@ -280,6 +313,7 @@ func _run()->void:
 	scene.desired_focus=Vector3.ZERO
 	scene.desired_distance=260.0
 	scene._sync_camera(1.0)
+	current.overview_enabled=false
 	current.sync_camera(true)
 	assert(current.current_visible_plots==100)
 	_verify_stream(scene,current)

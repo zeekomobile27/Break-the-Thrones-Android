@@ -122,6 +122,7 @@ var root_geometry: Node3D
 # occupied-village receipt. The alternate geometry is created lazily only
 # in an actual exterior far overview, never when entering the game.
 var distant_architecture_allowed:=false
+var _mobile_has_renderable_village:=false
 var distant_architecture_review:Node3D
 const MOBILE_RENDER_CACHE=preload("res://scripts/strategy/mobile_render_cache.gd")
 const RESIDENT_BATCHES=preload("res://scripts/strategy/private_resident_batches.gd")
@@ -1613,10 +1614,11 @@ func _decorate_castle_frontage(parent:Node3D,index:int,tier:int)->void:
 	creepers.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(creepers)
 
-# Accepted membership only. No alternate draw path for an empty village,
-# after sign-out, or in non-live previews. A single keep cannot be grouped.
+# Accepted membership only. In mobile villages even a solo account
+# shares immutable stock houses and parcel markers with the whole valley.
 func configure_distant_architecture(member_count:int)->void:
 	distant_architecture_allowed=member_count>=2
+	_mobile_has_renderable_village=member_count>0
 	_sync_occupied_plot_renderer()
 	if not distant_architecture_allowed and is_instance_valid(distant_architecture_review):
 		distant_architecture_review.invalidate()
@@ -1627,7 +1629,7 @@ func configure_distant_architecture(member_count:int)->void:
 # the offline same-camera rendering A/B fixture.
 func _sync_occupied_plot_renderer()->void:
 	if not mobile_runtime_budget or not exterior_ready:return
-	if not distant_architecture_allowed:
+	if not _mobile_has_renderable_village:
 		if is_instance_valid(occupied_plot_renderer):
 			occupied_plot_renderer.invalidate()
 			occupied_plot_renderer.free()
@@ -1637,7 +1639,8 @@ func _sync_occupied_plot_renderer()->void:
 		occupied_plot_renderer=OCCUPIED_PLOT_RENDERER.new()
 		root_geometry.add_child(occupied_plot_renderer)
 		occupied_plot_renderer.configure(self)
-	occupied_plot_renderer.sync_camera(true)
+	if occupied_plot_renderer.dirty:
+		occupied_plot_renderer.sync_camera(true)
 
 func enable_distant_architecture_review()->Node3D:
 	if is_instance_valid(distant_architecture_review):return distant_architecture_review
