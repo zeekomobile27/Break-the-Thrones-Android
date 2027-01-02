@@ -23,6 +23,7 @@ RUNTIME_SMOKES = (
     ("route_frontage_smoke.gd", "PASS route-ready visual frontage"),
     ("overnight_cosmetics_smoke.gd", "PASS local integration of four living portraits"),
     ("hero_trial_motion_smoke.gd", "PASS all four exact imported heroes, five skeletal clips"),
+    ("hero_archery_smoke.gd", "PASS four original heroes with grounded visual archery"),
     ("palace_practice_smoke.gd", "PASS PALACE_REHEARSAL intact palace control"),
 )
 # External test-only bases needed by three harnesses. They are never

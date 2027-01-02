@@ -6,6 +6,7 @@ extends Node3D
 ## No ownership, collision damage, targeting, networking or purchases.
 const ASSETS=preload("res://scripts/strategy/overnight_assets.gd")
 const FIRE=preload("res://scripts/strategy/hero_trial_flame_blade.gd")
+const ARCHERY=preload("res://scripts/strategy/hero_trial_archery.gd")
 const LIGHTNING=preload("res://scripts/strategy/cosmetic_lightning.gd")
 const SPORTS={"walk":1.25,"run":2.40,"duck":.72}
 const CLIP_LENGTH={"idle":3.0416667,"walk":.94,"run":.64,"duck":1.24,"strike":2.25}
@@ -28,6 +29,10 @@ var bone:Dictionary={}
 var neutral:Array[Transform3D]=[]
 var feet:Array[Vector3]=[]
 var feet_basis:Array[Quaternion]=[]
+var bow_mode:=false
+var archery:Node3D
+var archery_target:=Vector3.INF
+var bow_side:="R"
 var sword_side:="R"
 var sword_axis_local:=Vector3.UP
 var _blade_reach:=1.0
@@ -42,9 +47,10 @@ var authored_blade_mesh:MeshInstance3D
 var authored_blade_surface:=-1
 var authored_blade_vertex:=-1
 
-func configure(which:int,practice_only:bool=false,yard_only:bool=false)->bool:
+func configure(which:int,practice_only:bool=false,yard_only:bool=false,use_archery:bool=false)->bool:
 	if configured or not is_inside_tree() or which<0 or which>=4:return false
 	slot=which
+	bow_mode=use_archery
 	_under_awning=yard_only and slot in [0,2]
 	var res:=load(ASSETS.hero_path(slot)) as PackedScene
 	if res==null:return false
@@ -80,16 +86,27 @@ func configure(which:int,practice_only:bool=false,yard_only:bool=false)->bool:
 		feet.append(skeleton.get_bone_global_pose(i).origin)
 		feet_basis.append(skeleton.get_bone_global_pose(i).basis.orthonormalized().get_rotation_quaternion())
 	sword_side="R" if slot in [0,1] else "L"
-	if slot==0:
+	bow_side=sword_side
+	if bow_mode:
+		# Remove decorative swords and the shield for the two-handed bow
+		# pose. Keep the exact original skinned people, cloth and textures.
+		_hide_archery_conflicts()
+		archery=ARCHERY.new()
+		add_child(archery)
+		archery.setup(slot)
+		weapon=archery
+		process_priority=10
+	elif slot==0:
 		_curl_first_grip()
 		_add_magic_blade()
 	else:
 		if not _measure_existing_blade():return false
 		if slot==2:_attach_lightning()
 	skeleton.force_update_all_bone_transforms()
-	var grip_bone:=_pos("wrist."+sword_side)
-	_blade_reach=(weapon.transform*blade_tip.position).length()*rig_scale if slot==0 else rig_scale*grip_bone.distance_to(skeleton.to_local(blade_tip.global_position))
-	var cache_key:="%s:%s:%s"%[ASSETS.hero_path(slot),str(practice_only),str(_under_awning)]
+	if not bow_mode:
+		var grip_bone:=_pos("wrist."+sword_side)
+		_blade_reach=(weapon.transform*blade_tip.position).length()*rig_scale if slot==0 else rig_scale*grip_bone.distance_to(skeleton.to_local(blade_tip.global_position))
+	var cache_key:="%s:%s:%s:%s"%[ASSETS.hero_path(slot),str(practice_only),str(_under_awning),str(bow_mode)]
 	var lib:AnimationLibrary=_trial_clip_cache.get(cache_key)
 	if lib==null:
 		lib=AnimationLibrary.new()
@@ -102,8 +119,9 @@ func configure(which:int,practice_only:bool=false,yard_only:bool=false)->bool:
 	animation_player.add_animation_library("trial",lib)
 	animation_player.callback_mode_process=AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
 	configured=true
-	set_process(false)
+	set_process(bow_mode)
 	set_motion("idle")
+	if bow_mode:_sync_archery()
 	return true
 
 func _pos(k:String)->Vector3:
@@ -205,19 +223,20 @@ func _gait(state:String,phase:float)->void:
 	if ducking:
 		var t:Vector3=s+(away*.13+forward*.25-Vector3.UP*.21)/rig_scale
 		_two_segment(weapon_upper,weapon_lower,weapon_wrist,t,away+Vector3.DOWN*.55)
-		_aim_blade((forward*.98+Vector3.UP*.13).normalized(),1.0)
+		if not bow_mode:_aim_blade((forward*.98+Vector3.UP*.13).normalized(),1.0)
 	else:
 		# The holding hand remains driven by the original authored animation.
 		# A light forward blade correction prevents ground dragging.
-		_aim_blade((forward*.90+Vector3.UP*.16+away*.16).normalized(),.42)
-	if ducking and slot==3:
+		if not bow_mode:_aim_blade((forward*.90+Vector3.UP*.16+away*.16).normalized(),.42)
+	if ducking and slot==3 and not bow_mode:
 		# Keep the shield tucked in front; never swing it through the wall.
 		var other:="R" if sword_side=="L" else "L"
 		var upper:="upperarm."+other
 		var sh:=_pos(upper)
 		var out:=Vector3(signf(sh.x),0,0)
 		_two_segment(upper,"forearm."+other,"wrist."+other,sh+(out*.09+forward*.18-Vector3.UP*.19)/rig_scale,out)
-	if slot==0:_curl_first_grip()
+	if bow_mode:_archery_carry()
+	elif slot==0:_curl_first_grip()
 
 # In-place running is synchronized with the route speed. The planted foot
 # travels backwards by exactly speed * stride-period during stance; the
@@ -305,16 +324,17 @@ func _run_gait(phase:float)->void:
 	var recovery:=.5-.5*swing
 	var blade_forward:=lerpf(.48,.69 if slot==2 else .73,recovery)
 	var blade_drop:=lerpf(.87,.65,recovery)
-	_guide_blade((forward*blade_forward-Vector3.UP*blade_drop+away*lerpf(.07,.14,recovery)).normalized())
+	if not bow_mode:_guide_blade((forward*blade_forward-Vector3.UP*blade_drop+away*lerpf(.07,.14,recovery)).normalized())
 	var other:="R" if sword_side=="L" else "L"
 	var sh:=_pos("upperarm."+other)
 	var outward:=Vector3(signf(sh.x),0,0)
 	var c:=-swing
-	var shield:=slot==3
+	var shield:=slot==3 and not bow_mode
 	var pump:float=.085 if shield else .19
 	var target:Vector3=sh+(outward*(.12 if shield else .075)+forward*((.11 if shield else .015)+pump*c)-Vector3.UP*(.26+.025*c))/rig_scale
 	_two_segment("upperarm."+other,"forearm."+other,"wrist."+other,target,outward+Vector3.DOWN*.65-forward*.40)
-	if slot==0:_curl_first_grip()
+	if bow_mode:_archery_carry()
+	elif slot==0:_curl_first_grip()
 
 const STRIKE_TIMES: Array[float] = [0.0,.12,.30,.53,.64,.77,.88,.98,1.09,1.19,1.32,1.45,1.70,2.04,2.25]
 # The first move is the lift. The second lowers on the same right side.
@@ -351,6 +371,9 @@ func _strike_curve(path:Array[Vector3],t:float)->Vector3:
 	return a*(2*u*u*u-3*u*u+1)+left*(u*u*u-2*u*u+u)+b*(-2*u*u*u+3*u*u)+right*(u*u*u-u*u)
 
 func _strike(phase:float)->void:
+	if bow_mode:
+		_archery_pose(phase*CLIP_LENGTH.strike)
+		return
 	var t:=phase*STRIKE_TIMES[-1]
 	var upper:="upperarm."+sword_side
 	var lower:="forearm."+sword_side
@@ -438,6 +461,86 @@ func _curl_first_grip()->void:
 		if bone.has(k):
 			var i:int=bone[k]
 			skeleton.set_bone_pose_rotation(i,(skeleton.get_bone_pose_rotation(i)*Quaternion(Vector3.RIGHT,-.18)).normalized())
+
+func _draw_side()->String:
+	return "L" if bow_side=="R" else "R"
+
+func _hide_archery_conflicts()->void:
+	for child in model.find_children("*","MeshInstance3D",true,false):
+		var label:=str(child.name).to_lower()
+		# The female sword has individually named metal ornament/handle
+		# pieces; her separate anatomical hands are intentionally untouched.
+		if "sword" in label or "golden pommel" in label or "ornament endcap" in label or "leather grip" in label or "sun shield" in label:
+			child.hide()
+			child.set_meta("archery_hidden_old_equipment",true)
+
+func _grip_center(side:String)->Vector3:
+	var wrist:=_pos("wrist."+side)
+	var a:=_pos("finger2-1."+side) if bone.has("finger2-1."+side) else wrist
+	var b:=_pos("finger5-1."+side) if bone.has("finger5-1."+side) else wrist
+	var middle:Vector3=(a+b)*.5
+	return wrist.lerp(middle,.72)
+
+func _align_bow_hand(vertical:Vector3)->void:
+	var a:="finger2-1."+bow_side
+	var b:="finger5-1."+bow_side
+	if not bone.has(a) or not bone.has(b):return
+	var axis:=(_pos(a)-_pos(b)).normalized()
+	if axis.length_squared()<.01:return
+	var want:=vertical.normalized()
+	if axis.dot(want)<0.0:want=-want
+	var wrist:="wrist."+bow_side
+	var adjustment:=Quaternion(axis,want)
+	_set_global_rotation(wrist,Quaternion.IDENTITY.slerp(adjustment,.86)*_rot(wrist))
+
+func _archery_carry()->void:
+	# Carry the bow low and angled during travel, retaining natural
+	# alternating arm swing and the unchanged planted-stride animation.
+	_align_bow_hand((Vector3.UP*.72+forward*.69).normalized())
+	if slot==0:_curl_first_grip()
+
+func _archery_pose(t:float)->void:
+	var other:=_draw_side()
+	var upper:="upperarm."+bow_side
+	var draw_upper:="upperarm."+other
+	var side:=Vector3(signf(_pos(upper).x),0,0)
+	var ready:=smoothstep(.08,.38,t)*(1.0-smoothstep(1.58,2.08,t))
+	var draw:=smoothstep(.37,.92,t)
+	var release:=smoothstep(1.18,1.28,t)
+	var settle:=smoothstep(1.42,2.10,t)
+	# Keep feet grounded and turn only the shoulders slightly to breathe
+	# life into the drawing gesture. No jumps or whole-body rotation.
+	_global_add("chest",Vector3.UP,side.x*deg_to_rad(8.0*ready))
+	_global_add("head",Vector3.UP,-side.x*deg_to_rad(5.0*ready))
+	var sh:=_pos(upper)
+	var bow_rest:=sh+(side*.10+forward*.10-Vector3.UP*.29)/rig_scale
+	var bow_ready:=sh+(-side*.07+forward*.46-Vector3.UP*.06)/rig_scale
+	var bow_goal:=bow_rest.lerp(bow_ready,ready)
+	_two_segment(upper,"forearm."+bow_side,"wrist."+bow_side,bow_goal,side+Vector3.DOWN*.32)
+	_align_bow_hand((Vector3.UP*.72+forward*.69).normalized().lerp(Vector3.UP,ready))
+	if slot==0:_curl_first_grip()
+	var pull_sh:=_pos(draw_upper)
+	var rest:=pull_sh+(-side*.10+forward*.09-Vector3.UP*.30)/rig_scale
+	var approach:=_grip_center(bow_side)-forward*(.09/rig_scale)
+	var pulled:=_pos("head")+(forward*.115+side*.04-Vector3.UP*.17)/rig_scale
+	var pull_goal:=approach.lerp(pulled,draw)
+	pull_goal+=( -side*.08-forward*.055)*release/rig_scale
+	pull_goal=pull_goal.lerp(rest,settle)
+	_two_segment(draw_upper,"forearm."+other,"wrist."+other,rest.lerp(pull_goal,ready),-side+Vector3.DOWN*.26-forward*.20)
+
+func set_archery_target(target:Vector3)->void:
+	archery_target=target
+
+func _sync_archery()->void:
+	if not is_instance_valid(archery):return
+	skeleton.force_update_all_bone_transforms()
+	var hand:=skeleton.to_global(_grip_center(bow_side))
+	var draw_hand:=skeleton.to_global(_grip_center(_draw_side()))
+	var direction:Vector3=(skeleton.global_transform.basis*forward).normalized()
+	var aiming:=active_motion=="strike"
+	var t:=animation_player.current_animation_position if aiming else 0.0
+	var target:=archery_target if archery_target.is_finite() else global_position+direction*2.4+Vector3.UP*1.25
+	archery.sync(hand,draw_hand,direction,aiming,t,target)
 
 func _add_magic_blade()->void:
 	var wrist_pose:=skeleton.get_bone_global_pose(bone["wrist.R"])
@@ -547,7 +650,11 @@ func _bake(state:String)->Animation:
 	var positions:Array[int]=[]
 	var moving_strike_bones:Array[int]=[]
 	if state=="strike":
-		for key in ["spine","chest","upperarm."+sword_side,"forearm."+sword_side,"wrist."+sword_side]:
+		var keys:Array=["spine","chest","upperarm."+sword_side,"forearm."+sword_side,"wrist."+sword_side]
+		if bow_mode:
+			var other:=_draw_side()
+			keys.append_array(["head","upperarm."+other,"forearm."+other,"wrist."+other])
+		for key in keys:
 			moving_strike_bones.append(bone[key])
 	var pos_bones:Array[int]=[bone["root"],bone["pelvis"]]
 	for i in skeleton.get_bone_count():
@@ -567,6 +674,7 @@ func _bake(state:String)->Animation:
 		_sample(base,0.0 if state=="strike" else source_length*cyclic)
 		if state in ["walk","run","duck"]:_gait(state,cyclic)
 		elif state=="strike":_strike(cyclic)
+		elif bow_mode:_archery_carry()
 		elif slot==0:_curl_first_grip()
 		skeleton.force_update_all_bone_transforms()
 		var t:=seconds*phase
@@ -605,11 +713,13 @@ func set_ground_sampler(sampler:Callable)->void:
 	ground_sampler=sampler
 	_ground_adjust=[0.0,0.0]
 	if not configured:return
-	set_process(ground_sampler.is_valid())
+	set_process(bow_mode or ground_sampler.is_valid())
 	animation_player.callback_mode_process=AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL if ground_sampler.is_valid() else AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
 
 func _process(delta:float)->void:
-	if not configured or not ground_sampler.is_valid():return
+	if not configured:return
+	if bow_mode and is_visible_in_tree():_sync_archery()
+	if not ground_sampler.is_valid():return
 	animation_player.advance(delta)
 	if not SPORTS.has(active_motion):return
 	var stance:=.64 if active_motion=="duck" else (.43 if active_motion=="run" else .60)

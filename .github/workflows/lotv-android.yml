@@ -192,6 +192,7 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/overnight_cosmetics_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/overnight_cosmetics_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/performance_269_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/performance_269_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_trial_motion_smoke.log" timeout 240s "$GODOT_BIN" --headless --path godot --script res://tests/hero_trial_motion_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_archery_smoke.log" timeout 100s "$GODOT_BIN" --headless --path godot --script res://tests/hero_archery_smoke.gd
           LOTV_TEST_LAZY_MOBILE=1 bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/palace_practice_smoke.log" timeout 240s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/palace_practice_smoke.gd
           LOTV_TEST_LAZY_MOBILE=1 bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/house_practice_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/house_practice_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_showroom_owner_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_showroom_owner_smoke.gd
@@ -278,6 +279,11 @@ jobs:
           export LOTV_HERO_MOTION_VISUAL_DIR="$LOTV_VISUAL_REVIEW_DIR/hero-motion"
           LOTV_HERO_MOTION_RENDER_ONLY=1 bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-hero-motion-frames-gl.log" timeout 150s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --resolution 720x1600 --script res://tests/hero_trial_motion_smoke.gd
           grep -q 'PASS HERO_MOTION_NATIVE' "$RUNNER_TEMP/lotv-hero-motion-frames-gl.log"
+          export LOTV_ARCHERY_VISUAL_DIR="$LOTV_VISUAL_REVIEW_DIR/hero-archery"
+          mkdir -p "$LOTV_ARCHERY_VISUAL_DIR"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-archery-native.log" timeout 180s xvfb-run -a -s '-screen 0 1024x768x24' "$GODOT_BIN" --path godot --audio-driver Dummy --resolution 768x576 --script res://tests/hero_archery_smoke.gd
+          grep -q 'PASS four original heroes with grounded visual archery' "$RUNNER_TEMP/lotv-archery-native.log"
+          test "$(find "$LOTV_ARCHERY_VISUAL_DIR" -name '*.png' -type f | wc -l)" -eq 16
           # Verify the shipped default renderer without forcing a command-line fallback.
           # The owner's Android handset cannot initialize Vulkan; genuine GL previews are required.
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-owner-hero-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/hero_showroom_owner_smoke.gd

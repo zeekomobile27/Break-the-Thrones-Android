@@ -233,7 +233,7 @@ func _run()->void:
 	var check_actor:Node3D=actor_factory.new()
 	scene.add_child(check_actor)
 	check_actor.hide()
-	assert(check_actor.configure(0,true))
+	assert(check_actor.configure(0,true,false,true))
 	assert(check_actor.animation_player.get_animation_library("trial")==cached_library)
 	check_actor.free()
 	print("PASS PALACE_REHEARSAL intact palace control, four real animated heroes, direct exterior exit, run-only travel, tree-clear village roads, palace portal and fountain detour, 1.35m side-by-side row, +25%/+50% march boost and restored terrain; steps=",steps," boost 25/50 m/s=",boosted_speed,"/",boosted_50_speed," states=",seen_states)

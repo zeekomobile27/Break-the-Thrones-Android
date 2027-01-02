@@ -218,11 +218,11 @@ func _run()->void:
 	assert(is_instance_valid(trial.damage_fx) and trial.damage_fx.source!=architecture[chosen])
 	assert(not architecture[chosen].visible and architecture[chosen].material_overlay==null)
 	assert(trial.fake_castle.visible and trial.damage_fx.source.is_visible_in_tree() and trial.damage_fx.source.material_overlay==trial.damage_fx.crack_material)
-	var start_tip:Vector3=trial.actors[0].blade_tip.global_position
+	var start_tip:Vector3=trial.actors[0].archery.upper_tip.global_position
 	var excursion:=0.0
 	for i in range(12):
 		await create_timer(.075).timeout
-		excursion=maxf(excursion,trial.actors[0].blade_tip.global_position.distance_to(start_tip))
+		excursion=maxf(excursion,trial.actors[0].archery.upper_tip.global_position.distance_to(start_tip))
 	assert(excursion>.12)
 	var lifted:Array[float]=[0.0,0.0,0.0,0.0]
 	for i in 36:

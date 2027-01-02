@@ -136,7 +136,7 @@ func begin()->void:
 		actor.name="LocalPracticeHero_%d"%slot
 		actor.hide()
 		actors.append(actor)
-		if not actor.configure(slot,true):
+		if not actor.configure(slot,true,false,true):
 			_abort(_t("فشل تحميل أحد مجسمات الأبطال.","A hero model could not load."))
 			return
 		actor.set_motion("idle",0.0)

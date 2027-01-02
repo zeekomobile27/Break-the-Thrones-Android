@@ -150,7 +150,7 @@ func begin(index:int)->void:
 		hero.name="LocalHousePracticeHero_%d"%i
 		actors.append(hero)
 		hero.hide()
-		if not hero.configure(i,true,true):
+		if not hero.configure(i,true,true,true):
 			_abort(_t("فشل تحميل أحد الأبطال.","A practice hero could not load."))
 			return
 		hero.set_motion("idle",0.0)
@@ -351,6 +351,8 @@ func _tick(delta:float)->void:
 			damage_fx.start_strike()
 			for hero in actors:
 				hero.rotation.y=float(plan.heading)
+				# Purely local visual target on the existing facsimile facade.
+				hero.set_archery_target(hero.global_position+hero.global_transform.basis.z.normalized()*2.25+Vector3.UP*1.24)
 				hero.set_motion("strike",1.0)
 			_update_ui(true)
 	elif phase=="strike":
@@ -550,7 +552,7 @@ func _update_ui(force:bool=false)->void:
 			var estimate:=MARCH.estimate(remain,RUN_SPEED,boost_percent,current_speed,BOOST_ACCELERATION,narrow)
 			detail.text=(_t("العودة إلى القلعة","Returning home") if phase=="returning" else _t("ركض إلى قلعة التدريب","Running to training castle"))+"  %.0fm  •  ≈ %s  •  %.1f m/s"%[remain,MARCH.eta(estimate),current_speed]
 			if blocked_seconds>0.0:detail.text+=_t(" • الممر مشغول"," • Path occupied")
-		"strike":detail.text=_t("قتال على نموذج القلعة • لا أضرار فعلية","Practice strike at model castle • No real damage")
+		"strike":detail.text=_t("رمي السهام على نموذج القلعة • لا أضرار فعلية","Archery practice at model castle • No real damage")
 		"burning":detail.text=_t("اشتعل النموذج • العودة تلقائيًا بعد لحظات","Model ignited • Returning automatically")
 	bar.value=25.0*actors.size() if phase=="loading" else (100.0 if phase=="burning" else (90.0+10.0*minf(strike_seconds/6.0,1.0) if phase=="strike" else (100.0 if phase=="returning" else 90.0)*progress/maxf(total_distance,.01)))
 	follow_button.text=_t("متابعة ✓","Follow ✓") if follow else _t("متابعة ✗","Follow ✗")
